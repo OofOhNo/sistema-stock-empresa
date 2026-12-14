@@ -16,11 +16,14 @@ import { crearEstadoGreInicial, validarFormularioGre } from '../components/factu
 import GrePdfModal from '../components/facturacion/GrePdfModal';
 import ModalGreSuelta from '../components/facturacion/ModalGreSuelta';
 import PanelBoletasAutomaticas from '../components/facturacion/PanelBoletasAutomaticas';
+import ModalComprobanteA4 from '../components/facturacion/ModalComprobanteA4';
+import FiltroFechasBarra from '../components/facturacion/FiltroFechasBarra';
+import PaginacionLista from '../components/facturacion/PaginacionLista';
 import { escaparHtml } from '../utils/htmlPrint';
 import { obtenerInfoUnidad } from '../utils/unidades';
+import { calcularRangoPresetLima, extraerFechaLimaYmd, coincideConRangoFechaLima } from '../utils/fechasLima';
 import { exportarTablaExcel, fechaHoraLocalTexto } from '../utils/excelExport';
 import BotonExportarExcel from '../components/BotonExportarExcel';
-import { descargarArchivoSunat } from '../utils/sunatDownload';
 
 // Logo oficial PROCESOS CÁRNICOS S.A.C.
 function LogoProcesosCarnicos({ className = "h-20 w-auto" }) {
@@ -69,6 +72,17 @@ export default function Facturacion({ usuario }) {
   const [verificandoSunat, setVerificandoSunat] = useState(false);
   const [advertenciaSunatModal, setAdvertenciaSunatModal] = useState(null); // { origen: 'pedido' | 'manual' } | null
   const [filtroTipo, setFiltroTipo] = useState('todos');
+  const [filtroOrigenComprobantes, setFiltroOrigenComprobantes] = useState('TODOS'); // 'TODOS' | 'MANUAL_PEDIDO' | 'AUTOMATICA'
+  const [filtroFechaComprobantes, setFiltroFechaComprobantes] = useState(() => calcularRangoPresetLima('TODO'));
+  const [paginaComprobantes, setPaginaComprobantes] = useState(1);
+  const [porPaginaComprobantes, setPorPaginaComprobantes] = useState(15);
+  const [filtroFechaGre, setFiltroFechaGre] = useState(() => calcularRangoPresetLima('TODO'));
+  const [busquedaGre, setBusquedaGre] = useState('');
+  const [paginaGre, setPaginaGre] = useState(1);
+  const [porPaginaGre, setPorPaginaGre] = useState(15);
+  const [filtroFechaNotas, setFiltroFechaNotas] = useState(() => calcularRangoPresetLima('TODO'));
+  const [paginaNotas, setPaginaNotas] = useState(1);
+  const [porPaginaNotas, setPorPaginaNotas] = useState(15);
 
   // Permisos y secciones
   const esAdminCentral = usuario?.rol === 'Admin Central';
@@ -1192,10 +1206,12 @@ export default function Facturacion({ usuario }) {
       localStorage.removeItem('erp_modo_emergencia');
       setModoEmergencia(false);
       setBusqueda('');
+      setPaginaComprobantes(1);
       toast.success('🔓 Código de desbloqueo aceptado. Modo normal restaurado.');
       return;
     }
     setBusqueda(valor);
+    setPaginaComprobantes(1);
   };
 
   // Botón de emergencia: Descarga de backup y activación de modo seguro
@@ -1501,22 +1517,123 @@ export default function Facturacion({ usuario }) {
     [comprobantesVisibles]
   );
 
-  // Filtros del historial
-  const comprobantesFiltrados = comprobantesVisibles.filter(c => {
-    if (filtroTipo === 'vencidas') {
-      if (!c.esta_vencida) return false;
-    } else if (filtroTipo !== 'todos' && c.tipo_comprobante !== filtroTipo) {
-      return false;
+  const paginarLista = (lista, paginaActual, porPagina) => {
+    const limite = Math.max(1, porPagina);
+    const totalPaginas = Math.max(1, Math.ceil(lista.length / limite));
+    const paginaSegura = Math.min(Math.max(1, paginaActual), totalPaginas);
+    const inicio = (paginaSegura - 1) * limite;
+    return {
+      paginaSegura,
+      totalPaginas,
+      items: lista.slice(inicio, inicio + limite)
+    };
+  };
+
+  // Filtros del historial (fecha Lima + origen manual/automático + tipo + búsqueda + paginación)
+  const comprobantesPorFechaVisibles = useMemo(
+    () =>
+      comprobantesVisibles.filter((c) =>
+        coincideConRangoFechaLima(c.fecha_emision_lima || extraerFechaLimaYmd(c.fecha_emision), filtroFechaComprobantes)
+      ),
+    [comprobantesVisibles, filtroFechaComprobantes]
+  );
+
+  const totalManualesFecha = useMemo(
+    () => comprobantesPorFechaVisibles.filter((c) => c.origen_facturacion !== 'AUTOMATICA').length,
+    [comprobantesPorFechaVisibles]
+  );
+
+  const totalAutomaticasFecha = useMemo(
+    () => comprobantesPorFechaVisibles.filter((c) => c.origen_facturacion === 'AUTOMATICA').length,
+    [comprobantesPorFechaVisibles]
+  );
+
+  const comprobantesBaseTabla = useMemo(() => {
+    if (filtroOrigenComprobantes === 'MANUAL_PEDIDO') {
+      return comprobantesPorFechaVisibles.filter((c) => c.origen_facturacion !== 'AUTOMATICA');
     }
-    if (busqueda.trim() !== '') {
-      const q = busqueda.toLowerCase();
+    if (filtroOrigenComprobantes === 'AUTOMATICA') {
+      return comprobantesPorFechaVisibles.filter((c) => c.origen_facturacion === 'AUTOMATICA');
+    }
+    return comprobantesPorFechaVisibles;
+  }, [comprobantesPorFechaVisibles, filtroOrigenComprobantes]);
+
+  const totalFacturasTabla = useMemo(
+    () => comprobantesBaseTabla.filter((c) => c.tipo_comprobante === '01').length,
+    [comprobantesBaseTabla]
+  );
+  const totalBoletasTabla = useMemo(
+    () => comprobantesBaseTabla.filter((c) => c.tipo_comprobante === '03').length,
+    [comprobantesBaseTabla]
+  );
+  const totalNotasTabla = useMemo(
+    () => comprobantesBaseTabla.filter((c) => c.tipo_comprobante === '07').length,
+    [comprobantesBaseTabla]
+  );
+  const totalVencidasTabla = useMemo(
+    () => comprobantesBaseTabla.filter((c) => c.esta_vencida === true).length,
+    [comprobantesBaseTabla]
+  );
+
+  const comprobantesFiltrados = useMemo(() => {
+    const q = busqueda.trim().toLowerCase();
+    return comprobantesBaseTabla.filter((c) => {
+      if (filtroTipo === 'vencidas') {
+        if (!c.esta_vencida) return false;
+      } else if (filtroTipo !== 'todos' && c.tipo_comprobante !== filtroTipo) {
+        return false;
+      }
+      if (!q) return true;
       const serieCorr = `${c.serie}-${c.correlativo}`.toLowerCase();
       const serieCorrPadded = `${c.serie}-${String(c.correlativo).padStart(8, '0')}`.toLowerCase();
       const cliente = (c.nombre_cliente || '').toLowerCase();
-      return serieCorr.includes(q) || serieCorrPadded.includes(q) || cliente.includes(q);
-    }
-    return true;
-  });
+      const doc = (c.documento_cliente || '').toLowerCase();
+      return serieCorr.includes(q) || serieCorrPadded.includes(q) || cliente.includes(q) || doc.includes(q);
+    });
+  }, [comprobantesBaseTabla, filtroTipo, busqueda]);
+
+  const { items: comprobantesPaginados, paginaSegura: paginaComprobantesSegura } = paginarLista(
+    comprobantesFiltrados,
+    paginaComprobantes,
+    porPaginaComprobantes
+  );
+
+  const guiasFiltradas = useMemo(() => {
+    const q = busquedaGre.trim().toLowerCase();
+    return guiasRemision.filter((g) => {
+      const fechaYmd = g.fecha_emision_lima || extraerFechaLimaYmd(g.fecha_emision || g.fecha_inicio_traslado_iso);
+      if (!coincideConRangoFechaLima(fechaYmd, filtroFechaGre)) return false;
+      if (!q) return true;
+      const numGre = `${g.serie}-${g.correlativo}`.toLowerCase();
+      const numGrePad = `${g.serie}-${String(g.correlativo).padStart(8, '0')}`.toLowerCase();
+      const numFac = g.factura_serie ? `${g.factura_serie}-${String(g.factura_correlativo).padStart(8, '0')}`.toLowerCase() : '';
+      const dest = (g.destinatario_razon_social || '').toLowerCase();
+      const doc = (g.destinatario_num_doc || '').toLowerCase();
+      const placa = (g.vehiculo_placa || '').toLowerCase();
+      return numGre.includes(q) || numGrePad.includes(q) || numFac.includes(q) || dest.includes(q) || doc.includes(q) || placa.includes(q);
+    });
+  }, [guiasRemision, filtroFechaGre, busquedaGre]);
+
+  const { items: guiasPaginadas, paginaSegura: paginaGreSegura } = paginarLista(
+    guiasFiltradas,
+    paginaGre,
+    porPaginaGre
+  );
+
+  const notasFiltradas = useMemo(
+    () =>
+      notasPedido.filter((np) => {
+        const fechaYmd = np.fecha_emision_lima || extraerFechaLimaYmd(np.fecha_emision || np.creado_en);
+        return coincideConRangoFechaLima(fechaYmd, filtroFechaNotas);
+      }),
+    [notasPedido, filtroFechaNotas]
+  );
+
+  const { items: notasPaginadas, paginaSegura: paginaNotasSegura } = paginarLista(
+    notasFiltradas,
+    paginaNotas,
+    porPaginaNotas
+  );
 
   const cambiarEstadoPagoComprobante = async (comp, nuevoEstado) => {
     setProcesandoEstadoPagoId(comp.id_comprobante);
@@ -1555,11 +1672,11 @@ export default function Facturacion({ usuario }) {
     exportarTablaExcel({
       nombreArchivo: 'facturacion_notas_pedido',
       nombreHoja: 'Notas de Pedido',
-      filas: notasPedido,
+      filas: notasFiltradas,
       columnas: [
         { header: 'Número Documento', value: (r) => r.numero_nota || r.numero_correlativo || `NotaPedido#${r.id_nota_pedido}` },
         { header: 'Cliente', key: 'cliente_nombre' },
-        { header: 'Fecha Emisión', value: (r) => fechaHoraLocalTexto(r.fecha_emision || r.creado_en) },
+        { header: 'Fecha Emisión', value: (r) => r.fecha_emision_lima || fechaHoraLocalTexto(r.fecha_emision || r.creado_en) },
         { header: 'Sede / Emisor', value: (r) => r.nombre_ubicacion || 'Sede Principal' },
         { header: 'Importe Total (S/)', value: (r) => Number(r.monto_total || 0) }
       ]
@@ -1571,12 +1688,13 @@ export default function Facturacion({ usuario }) {
     exportarTablaExcel({
       nombreArchivo: 'facturacion_guias_remision',
       nombreHoja: `Guías ${serieGre}`,
-      filas: guiasRemision,
+      filas: guiasFiltradas,
       columnas: [
         { header: 'GRE N°', value: (g) => `${g.serie}-${String(g.correlativo).padStart(8, '0')}` },
         { header: 'Factura Asociada', value: (g) => (g.factura_serie ? `${g.factura_serie}-${String(g.factura_correlativo).padStart(8, '0')}` : '') },
         { header: 'Destinatario', key: 'destinatario_razon_social' },
         { header: 'Doc Destinatario', key: 'destinatario_num_doc' },
+        { header: 'Fecha Emisión', value: (g) => g.fecha_emision_lima_texto || fechaHoraLocalTexto(g.fecha_emision) },
         { header: 'Fecha Traslado', key: 'fecha_inicio_traslado_iso' },
         { header: 'Punto Llegada', key: 'punto_llegada_direccion' },
         { header: 'Placa Vehículo', value: (g) => g.vehiculo_placa || '' },
@@ -1590,14 +1708,15 @@ export default function Facturacion({ usuario }) {
     exportarTablaExcel({
       nombreArchivo: 'facturacion_comprobantes',
       nombreHoja: 'Comprobantes',
-      filas: comprobantesVisibles,
+      filas: comprobantesFiltrados,
       columnas: [
         { header: 'Comprobante', value: (c) => `${c.serie}-${String(c.correlativo).padStart(8, '0')}` },
         { header: 'Tipo', value: (c) => nombreTipo(c.tipo_comprobante) },
+        { header: 'Origen', value: (c) => (c.origen_facturacion === 'AUTOMATICA' ? 'Automática' : 'Manual / Pedido') },
         { header: 'Cliente', key: 'nombre_cliente' },
         { header: 'Documento Cliente', key: 'documento_cliente' },
         { header: 'Sede', key: 'nombre_ubicacion' },
-        { header: 'Fecha Emisión', value: (c) => fechaHoraLocalTexto(c.fecha_emision) },
+        { header: 'Fecha Emisión (Lima)', value: (c) => c.fecha_emision_lima_texto || fechaHoraLocalTexto(c.fecha_emision) },
         { header: 'Forma de Pago', value: (c) => c.forma_pago || 'CONTADO' },
         { header: 'Días Crédito', value: (c) => Number(c.dias_credito || 0) },
         { header: 'Fecha Vencimiento Crédito', value: (c) => c.fecha_vencimiento_iso || '' },
@@ -1614,7 +1733,6 @@ export default function Facturacion({ usuario }) {
 
   const totalFacturas = comprobantesVisibles.filter(c => c.tipo_comprobante === '01').length;
   const totalBoletas = comprobantesVisibles.filter(c => c.tipo_comprobante === '03').length;
-  const totalNotas = comprobantesVisibles.filter(c => c.tipo_comprobante === '07').length;
   const totalMonto = comprobantesVisibles
     .filter(c => c.estado_sunat === 'ACEPTADO' && c.tipo_comprobante !== '07')
     .reduce((acc, c) => acc + parseFloat(c.monto_total || 0), 0);
@@ -1835,7 +1953,10 @@ export default function Facturacion({ usuario }) {
             type="button"
             onClick={() => {
               setTabActiva('historial');
+              setFiltroOrigenComprobantes('TODOS');
+              setFiltroFechaComprobantes(calcularRangoPresetLima('TODO'));
               setFiltroTipo('vencidas');
+              setPaginaComprobantes(1);
             }}
             className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold cursor-pointer shrink-0 self-start sm:self-auto"
           >
@@ -2427,7 +2548,7 @@ export default function Facturacion({ usuario }) {
               <BotonExportarExcel
                 onClick={exportarNotasPedidoExcel}
                 label="Exportar Excel (Notas)"
-                cantidad={notasPedido.length}
+                cantidad={notasFiltradas.length}
               />
               {puedeEditarFacturacion && (
                 <button
@@ -2440,6 +2561,17 @@ export default function Facturacion({ usuario }) {
                 </button>
               )}
             </div>
+          </div>
+
+          <div className="px-5 py-3 border-b border-slate-100 bg-slate-50/30">
+            <FiltroFechasBarra
+              filtro={filtroFechaNotas}
+              onChange={(nuevo) => {
+                setFiltroFechaNotas(nuevo);
+                setPaginaNotas(1);
+              }}
+              compact
+            />
           </div>
 
           <div className="overflow-x-auto">
@@ -2455,14 +2587,16 @@ export default function Facturacion({ usuario }) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-sm">
-                {notasPedido.length === 0 ? (
+                {notasFiltradas.length === 0 ? (
                   <tr>
                     <td colSpan="6" className="p-8 text-center text-slate-400 text-xs">
-                      No hay notas de pedido registradas todavía. Puedes crear una con el botón de arriba.
+                      {notasPedido.length === 0
+                        ? 'No hay notas de pedido registradas todavía. Puedes crear una con el botón de arriba.'
+                        : 'No hay notas de pedido para el filtro de fechas seleccionado.'}
                     </td>
                   </tr>
                 ) : (
-                  notasPedido.map(np => (
+                  notasPaginadas.map(np => (
                     <tr key={np.id_nota_pedido} className="hover:bg-slate-50 transition-colors">
                       <td className="p-4 font-mono font-bold text-slate-900 text-xs">
                         {np.numero_nota || np.numero_correlativo || `NotaPedido#${np.id_nota_pedido}`}
@@ -2471,7 +2605,9 @@ export default function Facturacion({ usuario }) {
                         {np.cliente_nombre}
                       </td>
                       <td className="p-4 text-slate-600 text-xs">
-                        {formatearFechaTextoEspanol(np.fecha_emision || np.creado_en)}
+                        {formatearFechaTextoEspanol(
+                          np.fecha_emision_lima ? new Date(`${np.fecha_emision_lima}T12:00:00`) : (np.fecha_emision || np.creado_en)
+                        )}
                       </td>
                       <td className="p-4 text-slate-600 text-xs">
                         {np.nombre_ubicacion || 'Sede Principal'}
@@ -2495,6 +2631,18 @@ export default function Facturacion({ usuario }) {
               </tbody>
             </table>
           </div>
+
+          <PaginacionLista
+            paginaActual={paginaNotasSegura}
+            totalRegistros={notasFiltradas.length}
+            porPagina={porPaginaNotas}
+            onCambiarPagina={setPaginaNotas}
+            onCambiarPorPagina={(n) => {
+              setPorPaginaNotas(n);
+              setPaginaNotas(1);
+            }}
+            etiquetaItem="notas de pedido"
+          />
         </div>
       )}
 
@@ -2524,10 +2672,35 @@ export default function Facturacion({ usuario }) {
               <BotonExportarExcel
                 onClick={exportarGreExcel}
                 label="Exportar Excel (Guías)"
-                cantidad={guiasRemision.length}
+                cantidad={guiasFiltradas.length}
               />
             </div>
           </div>
+
+          <div className="px-5 py-3 border-b border-slate-100 bg-slate-50/40 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <FiltroFechasBarra
+              filtro={filtroFechaGre}
+              onChange={(nuevo) => {
+                setFiltroFechaGre(nuevo);
+                setPaginaGre(1);
+              }}
+              compact
+            />
+            <div className="relative w-full lg:w-64 shrink-0">
+              <Search size={15} className="absolute left-3 top-2.5 text-slate-400" />
+              <input
+                type="text"
+                value={busquedaGre}
+                onChange={(e) => {
+                  setBusquedaGre(e.target.value);
+                  setPaginaGre(1);
+                }}
+                placeholder="Buscar GRE, factura, cliente o placa..."
+                className="w-full bg-white border border-slate-200 rounded-xl pl-9 pr-3 py-1.5 text-xs font-medium focus:ring-2 focus:ring-sky-500 focus:outline-hidden"
+              />
+            </div>
+          </div>
+
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
@@ -2535,7 +2708,7 @@ export default function Facturacion({ usuario }) {
                   <th className="p-4">GRE N°</th>
                   <th className="p-4">Factura Asociada</th>
                   <th className="p-4">Destinatario</th>
-                  <th className="p-4">Traslado</th>
+                  <th className="p-4">Traslado / Emisión</th>
                   <th className="p-4">Vehículo / Conductor</th>
                   <th className="p-4 text-right">Peso Total</th>
                   <th className="p-4 text-center">Estado SUNAT</th>
@@ -2543,14 +2716,16 @@ export default function Facturacion({ usuario }) {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {guiasRemision.length === 0 ? (
+                {guiasFiltradas.length === 0 ? (
                   <tr>
                     <td colSpan="8" className="p-10 text-center text-slate-400">
-                      Aún no se han emitido Guías de Remisión. Se generan automáticamente al emitir una Factura (01).
+                      {guiasRemision.length === 0
+                        ? 'Aún no se han emitido Guías de Remisión. Se generan automáticamente al emitir una Factura (01).'
+                        : 'No hay Guías de Remisión para los filtros seleccionados.'}
                     </td>
                   </tr>
                 ) : (
-                  guiasRemision.map((g) => (
+                  guiasPaginadas.map((g) => (
                     <tr key={g.id_gre} className="hover:bg-slate-50">
                       <td className="p-4 font-mono font-bold text-sky-800">
                         {g.serie}-{String(g.correlativo).padStart(8, '0')}
@@ -2564,6 +2739,9 @@ export default function Facturacion({ usuario }) {
                       </td>
                       <td className="p-4 text-slate-600">
                         <div>Inicio: <span className="font-mono font-bold">{g.fecha_inicio_traslado_iso}</span></div>
+                        {g.fecha_emision_lima_texto && (
+                          <div className="text-[11px] text-slate-400">Emitida: {g.fecha_emision_lima_texto}</div>
+                        )}
                         <div className="text-[11px] truncate max-w-xs">{g.punto_llegada_direccion}</div>
                       </td>
                       <td className="p-4 text-slate-600">
@@ -2624,6 +2802,18 @@ export default function Facturacion({ usuario }) {
               </tbody>
             </table>
           </div>
+
+          <PaginacionLista
+            paginaActual={paginaGreSegura}
+            totalRegistros={guiasFiltradas.length}
+            porPagina={porPaginaGre}
+            onCambiarPagina={setPaginaGre}
+            onCambiarPorPagina={(n) => {
+              setPorPaginaGre(n);
+              setPaginaGre(1);
+            }}
+            etiquetaItem="guías de remisión"
+          />
         </div>
       )}
 
@@ -2631,6 +2821,7 @@ export default function Facturacion({ usuario }) {
       {tabActiva === 'boletas_auto' && !modoEmergencia && (
         <PanelBoletasAutomaticas
           ubicaciones={ubicaciones}
+          configSunat={configSunat || {}}
           onBoletaGenerada={cargarDatos}
           puedeEditar={puedeEditarFacturacion}
         />
@@ -2639,76 +2830,131 @@ export default function Facturacion({ usuario }) {
       {/* PESTAÑA 4: HISTORIAL DE COMPROBANTES EMITIDOS */}
       {tabActiva === 'historial' && (
         <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
-          <div className="p-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50/50">
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setFiltroTipo('todos')}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
-                  filtroTipo === 'todos' ? 'bg-indigo-600 text-white' : 'bg-slate-200 text-slate-700 hover:bg-slate-300'
-                }`}
-              >
-                Todos ({comprobantesVisibles.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setFiltroTipo('01')}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
-                  filtroTipo === '01' ? 'bg-indigo-600 text-white' : 'bg-slate-200 text-slate-700 hover:bg-slate-300'
-                }`}
-              >
-                Facturas ({totalFacturas})
-              </button>
-              <button
-                type="button"
-                onClick={() => setFiltroTipo('03')}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
-                  filtroTipo === '03' ? 'bg-indigo-600 text-white' : 'bg-slate-200 text-slate-700 hover:bg-slate-300'
-                }`}
-              >
-                Boletas ({totalBoletas})
-              </button>
-              {!modoEmergencia && (
+          <div className="p-4 border-b border-slate-100 flex flex-col gap-3 bg-slate-50/50">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => setFiltroTipo('07')}
+                  onClick={() => {
+                    setFiltroTipo('todos');
+                    setPaginaComprobantes(1);
+                  }}
                   className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
-                    filtroTipo === '07' ? 'bg-indigo-600 text-white' : 'bg-slate-200 text-slate-700 hover:bg-slate-300'
+                    filtroTipo === 'todos' ? 'bg-indigo-600 text-white' : 'bg-slate-200 text-slate-700 hover:bg-slate-300'
                   }`}
                 >
-                  Notas de Crédito ({totalNotas})
+                  Todos ({comprobantesBaseTabla.length})
                 </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setFiltroTipo('vencidas')}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
-                  filtroTipo === 'vencidas'
-                    ? 'bg-rose-600 text-white'
-                    : comprobantesVencidos.length > 0
-                    ? 'bg-rose-100 text-rose-800 border border-rose-300 hover:bg-rose-200'
-                    : 'bg-slate-200 text-slate-600 hover:bg-slate-300'
-                }`}
-              >
-                Vencidas ({comprobantesVencidos.length})
-              </button>
-            </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFiltroTipo('01');
+                    setPaginaComprobantes(1);
+                  }}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                    filtroTipo === '01' ? 'bg-indigo-600 text-white' : 'bg-slate-200 text-slate-700 hover:bg-slate-300'
+                  }`}
+                >
+                  Facturas ({totalFacturasTabla})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFiltroTipo('03');
+                    setPaginaComprobantes(1);
+                  }}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                    filtroTipo === '03' ? 'bg-indigo-600 text-white' : 'bg-slate-200 text-slate-700 hover:bg-slate-300'
+                  }`}
+                >
+                  Boletas ({totalBoletasTabla})
+                </button>
+                {!modoEmergencia && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFiltroTipo('07');
+                      setPaginaComprobantes(1);
+                    }}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                      filtroTipo === '07' ? 'bg-indigo-600 text-white' : 'bg-slate-200 text-slate-700 hover:bg-slate-300'
+                    }`}
+                  >
+                    Notas de Crédito ({totalNotasTabla})
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFiltroTipo('vencidas');
+                    setPaginaComprobantes(1);
+                  }}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                    filtroTipo === 'vencidas'
+                      ? 'bg-rose-600 text-white'
+                      : totalVencidasTabla > 0
+                      ? 'bg-rose-100 text-rose-800 border border-rose-300 hover:bg-rose-200'
+                      : 'bg-slate-200 text-slate-600 hover:bg-slate-300'
+                  }`}
+                >
+                  Vencidas ({totalVencidasTabla})
+                </button>
+              </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="relative w-full sm:w-64">
-                <Search size={16} className="absolute left-3 top-2.5 text-slate-400" />
-                <input
-                  type="text"
-                  value={busqueda}
-                  onChange={(e) => handleCambioBusqueda(e.target.value)}
-                  placeholder="Buscar por serie, número o cliente..."
-                  className="w-full bg-white border border-slate-200 rounded-xl pl-9 pr-3 py-2 text-xs font-medium focus:ring-2 focus:ring-indigo-500 focus:outline-hidden"
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative w-full sm:w-64">
+                  <Search size={16} className="absolute left-3 top-2.5 text-slate-400" />
+                  <input
+                    type="text"
+                    value={busqueda}
+                    onChange={(e) => handleCambioBusqueda(e.target.value)}
+                    placeholder="Buscar por serie, número o cliente..."
+                    className="w-full bg-white border border-slate-200 rounded-xl pl-9 pr-3 py-2 text-xs font-medium focus:ring-2 focus:ring-indigo-500 focus:outline-hidden"
+                  />
+                </div>
+                <BotonExportarExcel
+                  onClick={exportarComprobantesExcel}
+                  label="Exportar Excel"
+                  cantidad={comprobantesFiltrados.length}
                 />
               </div>
-              <BotonExportarExcel
-                onClick={exportarComprobantesExcel}
-                label="Exportar Excel"
-                cantidad={comprobantesVisibles.length}
+            </div>
+
+            {!modoEmergencia && (
+              <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-200/70">
+                <span className="text-[11px] font-bold text-slate-500">Origen:</span>
+                {[
+                  { id: 'TODOS', label: `Todos (${comprobantesPorFechaVisibles.length})` },
+                  { id: 'MANUAL_PEDIDO', label: `Manual / Pedidos (${totalManualesFecha})` },
+                  { id: 'AUTOMATICA', label: `Boletas Automáticas (${totalAutomaticasFecha})` }
+                ].map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => {
+                      setFiltroOrigenComprobantes(opt.id);
+                      setPaginaComprobantes(1);
+                    }}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition-colors cursor-pointer ${
+                      filtroOrigenComprobantes === opt.id
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <div className="pt-2 border-t border-slate-200/70">
+              <FiltroFechasBarra
+                filtro={filtroFechaComprobantes}
+                onChange={(nuevo) => {
+                  setFiltroFechaComprobantes(nuevo);
+                  setPaginaComprobantes(1);
+                }}
+                compact
               />
             </div>
           </div>
@@ -2731,11 +2977,11 @@ export default function Facturacion({ usuario }) {
                 {comprobantesFiltrados.length === 0 ? (
                   <tr>
                     <td colSpan="8" className="p-8 text-center text-slate-400 text-xs">
-                      No hay comprobantes para mostrar.
+                      No hay comprobantes para mostrar con los filtros seleccionados.
                     </td>
                   </tr>
                 ) : (
-                  comprobantesFiltrados.map(comp => {
+                  comprobantesPaginados.map(comp => {
                     const esCredito = comp.forma_pago === 'CREDITO';
                     const estaAnulado = comp.estado_sunat === 'ANULADO';
                     const pagado = !esCredito || comp.estado_pago === 'PAGADO';
@@ -2747,16 +2993,29 @@ export default function Facturacion({ usuario }) {
                         <div className="font-mono font-bold text-slate-900">
                           {comp.serie}-{String(comp.correlativo).padStart(8, '0')}
                         </div>
-                        <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${badgeTipo(comp.tipo_comprobante)}`}>
-                          {nombreTipo(comp.tipo_comprobante)}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-1 mt-0.5">
+                          <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${badgeTipo(comp.tipo_comprobante)}`}>
+                            {nombreTipo(comp.tipo_comprobante)}
+                          </span>
+                          {comp.origen_facturacion === 'AUTOMATICA' && (
+                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200">
+                              Auto
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="p-4">
                         <div className="font-semibold text-slate-900">{comp.nombre_cliente}</div>
                         <div className="text-[11px] text-slate-500 font-mono">{comp.documento_cliente}</div>
                       </td>
-                      <td className="p-4 text-center text-xs text-slate-600">
-                        {new Date(comp.fecha_emision).toLocaleDateString('es-PE', { day: '2-digit', month: 'short', year: 'numeric' })}
+                      <td className="p-4 text-center text-xs text-slate-600 whitespace-nowrap">
+                        {comp.fecha_emision_lima_texto ||
+                          new Date(comp.fecha_emision).toLocaleDateString('es-PE', {
+                            timeZone: 'America/Lima',
+                            day: '2-digit',
+                            month: 'short',
+                            year: 'numeric'
+                          })}
                       </td>
                       <td className="p-4 text-xs">
                         {esCredito && !estaAnulado && comp.tipo_comprobante !== '07' ? (
@@ -2894,6 +3153,18 @@ export default function Facturacion({ usuario }) {
               </tbody>
             </table>
           </div>
+
+          <PaginacionLista
+            paginaActual={paginaComprobantesSegura}
+            totalRegistros={comprobantesFiltrados.length}
+            porPagina={porPaginaComprobantes}
+            onCambiarPagina={setPaginaComprobantes}
+            onCambiarPorPagina={(n) => {
+              setPorPaginaComprobantes(n);
+              setPaginaComprobantes(1);
+            }}
+            etiquetaItem="comprobantes"
+          />
         </div>
       )}
 
@@ -4223,142 +4494,12 @@ export default function Facturacion({ usuario }) {
 
       {/* MODAL 5: VER / IMPRIMIR COMPROBANTE SUNAT (A4 REGLAMENTARIO) */}
       {modalPdf?.comprobante && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 overflow-y-auto"
-          onClick={() => setModalPdf(null)}
-        >
-          <div
-            className="bg-white rounded-2xl max-w-4xl w-full shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[94vh]"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="p-4 bg-slate-900 text-white flex items-center justify-between shrink-0">
-              <span className="text-sm font-bold">
-                {nombreTipo(modalPdf.comprobante.tipo_comprobante)} · {modalPdf.comprobante.serie}-{String(modalPdf.comprobante.correlativo).padStart(8, '0')}
-              </span>
-              <div className="flex items-center space-x-2">
-                <button
-                  type="button"
-                  onClick={() => descargarArchivoSunat(
-                    modalPdf.comprobante.enlace_xml || `/api/facturacion/${modalPdf.comprobante.id_comprobante}/xml`,
-                    `${modalPdf.comprobante.serie}-${modalPdf.comprobante.correlativo}.xml`
-                  ).catch(() => toast.error('No se pudo descargar el XML.'))}
-                  className="px-3 py-1.5 bg-slate-700 hover:bg-slate-600 text-white rounded-xl text-xs font-bold flex items-center gap-1 cursor-pointer"
-                >
-                  <Download size={13} />
-                  <span>XML</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => descargarArchivoSunat(
-                    modalPdf.comprobante.enlace_cdr || `/api/facturacion/${modalPdf.comprobante.id_comprobante}/cdr`,
-                    `R-${modalPdf.comprobante.serie}-${modalPdf.comprobante.correlativo}.xml`
-                  ).catch(() => toast.error('No se pudo descargar el CDR.'))}
-                  className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold flex items-center gap-1 cursor-pointer"
-                >
-                  <Download size={13} />
-                  <span>CDR</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => window.print()}
-                  className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Printer size={14} />
-                  <span>Imprimir A4</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setModalPdf(null)}
-                  className="p-1.5 text-slate-400 hover:text-white rounded-lg cursor-pointer"
-                >
-                  <X size={16} />
-                </button>
-              </div>
-            </div>
-
-            <div className="p-6 sm:p-8 overflow-y-auto space-y-5 bg-white text-xs">
-              <div className="flex flex-col sm:flex-row justify-between items-start gap-4 border-b-2 border-blue-950 pb-4">
-                <div className="flex items-center gap-4">
-                  <LogoProcesosCarnicos className="h-16 sm:h-20 w-auto shrink-0" />
-                  <div>
-                    <h2 className="text-xl sm:text-2xl font-brand text-blue-950">PROCESOS CARNICOS S.A.C.</h2>
-                    <p className="text-xs text-slate-500 mt-1">{configSunat?.direccion_fiscal || 'Arequipa / Lima - Perú'}</p>
-                    <p className="text-xs text-slate-500">Sede: {modalPdf.comprobante.nombre_ubicacion || 'Principal'}</p>
-                  </div>
-                </div>
-                <div className="border-2 border-blue-950 p-3 rounded-xl text-center min-w-[220px]">
-                  <p className="font-bold">R.U.C. N° 20608725394</p>
-                  <p className="font-extrabold text-blue-950 my-1">{nombreTipo(modalPdf.comprobante.tipo_comprobante).toUpperCase()}</p>
-                  <p className="font-mono text-base font-bold">{modalPdf.comprobante.serie}-{String(modalPdf.comprobante.correlativo).padStart(8, '0')}</p>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-2 bg-slate-50 p-3 rounded-xl border border-slate-200">
-                <div><strong>Cliente:</strong> {modalPdf.comprobante.nombre_cliente}</div>
-                <div><strong>Fecha:</strong> {new Date(modalPdf.comprobante.fecha_emision).toLocaleDateString('es-PE')}</div>
-                <div><strong>Doc:</strong> {modalPdf.comprobante.cliente_documento || modalPdf.comprobante.documento_cliente || '-'}</div>
-                <div><strong>Forma Pago:</strong> {modalPdf.comprobante.forma_pago || 'CONTADO'}</div>
-                <div>
-                  <strong>Canal Emisión:</strong>{' '}
-                  {obtenerInfoModoEmision(modalPdf.comprobante.modo_emision).etiqueta}
-                </div>
-                <div>
-                  <strong>Estado SUNAT:</strong>{' '}
-                  {modalPdf.comprobante.estado_sunat || 'ACEPTADO'}
-                </div>
-                {modalPdf.comprobante.cliente_direccion && (
-                  <div className="col-span-2"><strong>Dirección:</strong> {modalPdf.comprobante.cliente_direccion}</div>
-                )}
-                {modalPdf.comprobante.peso_total && (
-                  <div><strong>Peso Total:</strong> {Number(modalPdf.comprobante.peso_total).toFixed(2)} kg</div>
-                )}
-                {modalPdf.comprobante.mensaje_cdr && (
-                  <div className="col-span-2 text-emerald-800">
-                    <strong>Respuesta SUNAT (CDR):</strong> {modalPdf.comprobante.mensaje_cdr}
-                  </div>
-                )}
-              </div>
-
-              <table className="w-full text-left border-collapse border border-slate-200">
-                <thead>
-                  <tr className="bg-slate-100 border-b border-slate-200">
-                    <th className="p-2 border-r border-slate-200">Descripción</th>
-                    <th className="p-2 text-center border-r border-slate-200">Cant / Peso</th>
-                    <th className="p-2 text-right border-r border-slate-200">P. Unit</th>
-                    <th className="p-2 text-right">Total</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {(modalPdf.items || []).map((it, i) => (
-                    <tr key={i} className="border-b border-slate-100">
-                      <td className="p-2 border-r border-slate-100">{it.descripcion}</td>
-                      <td className="p-2 text-center border-r border-slate-100">{it.peso ? `${it.peso} kg` : it.cantidad}</td>
-                      <td className="p-2 text-right border-r border-slate-100 font-mono">S/ {parseFloat(it.precio_unitario || 0).toFixed(2)}</td>
-                      <td className="p-2 text-right font-mono font-bold">S/ {parseFloat(it.subtotal || 0).toFixed(2)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-
-              <div className="flex justify-end pt-2">
-                <div className="w-64 space-y-1 bg-slate-50 p-3 rounded-xl border border-slate-200">
-                  <div className="flex justify-between">
-                    <span>Op. Gravada:</span>
-                    <span className="font-mono">S/ {parseFloat(modalPdf.comprobante.monto_gravada || (modalPdf.comprobante.monto_total / 1.18)).toFixed(2)}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span>I.G.V. (18%):</span>
-                    <span className="font-mono">S/ {parseFloat(modalPdf.comprobante.monto_igv || 0).toFixed(2)}</span>
-                  </div>
-                  <div className="flex justify-between pt-1 border-t border-slate-300 font-bold text-sm text-blue-950">
-                    <span>TOTAL:</span>
-                    <span className="font-mono">S/ {parseFloat(modalPdf.comprobante.monto_total || 0).toFixed(2)}</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
+        <ModalComprobanteA4
+          modalPdf={modalPdf}
+          configSunat={configSunat || {}}
+          infoModo={obtenerInfoModoEmision(modalPdf.comprobante.modo_emision)}
+          onClose={() => setModalPdf(null)}
+        />
       )}
 
       {/* MODAL CONFIGURACIÓN SUNAT RESTAURADO */}

@@ -42,6 +42,44 @@ function debeEmitirGreParaComprobante(body, tipoComprobante) {
     return body?.gre !== null;
 }
 
+function validarYmd(valor) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(valor || ''))) return false;
+    const [y, m, d] = String(valor).split('-').map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
+/**
+ * Resuelve y valida un rango de fechas en zona horaria America/Lima.
+ */
+async function resolverRangoFechasLima(query = {}, { defaultTodo = false } = {}) {
+    const { fecha_inicio, fecha_fin, todo } = query || {};
+    const hayFechas = Boolean(String(fecha_inicio || '').trim() || String(fecha_fin || '').trim());
+    const incluirTodo = todo === '1' || todo === 'true' || (defaultTodo && !hayFechas);
+
+    if (incluirTodo) {
+        return { incluirTodo: true, inicioParam: null, finParam: null, error: null };
+    }
+    if (fecha_inicio && !validarYmd(fecha_inicio)) {
+        return { error: 'Fecha de inicio inválida (usa formato YYYY-MM-DD).' };
+    }
+    if (fecha_fin && !validarYmd(fecha_fin)) {
+        return { error: 'Fecha de fin inválida (usa formato YYYY-MM-DD).' };
+    }
+
+    const hoyLimaRes = await pool.query(
+        "SELECT to_char(CURRENT_TIMESTAMP AT TIME ZONE 'America/Lima', 'YYYY-MM-DD') AS hoy"
+    );
+    const hoyLima = hoyLimaRes.rows[0].hoy;
+    const inicioParam = fecha_inicio || fecha_fin || hoyLima;
+    const finParam = fecha_fin || fecha_inicio || hoyLima;
+
+    if (inicioParam > finParam) {
+        return { error: 'La fecha de inicio no puede ser mayor que la fecha fin.' };
+    }
+    return { incluirTodo: false, inicioParam, finParam, error: null };
+}
+
 async function obtenerConfigEmisor(clientOrPool = pool) {
     try {
         const res = await clientOrPool.query('SELECT * FROM configuracion_empresa_sunat WHERE id_config = 1');
@@ -1625,6 +1663,30 @@ const facturaController = {
                 params.push(req.usuario.id_ubicacion);
             }
 
+            const { fecha_inicio, fecha_fin, todo } = req.query;
+            if (fecha_inicio || fecha_fin) {
+                const rango = await resolverRangoFechasLima({ fecha_inicio, fecha_fin, todo }, { defaultTodo: true });
+                if (rango.error) {
+                    return res.status(400).json({ exito: false, mensaje: rango.error });
+                }
+                if (!rango.incluirTodo) {
+                    const conds = [];
+                    if (rango.inicioParam) {
+                        params.push(rango.inicioParam);
+                        conds.push(`((c.fecha_emision AT TIME ZONE 'UTC') AT TIME ZONE 'America/Lima')::date >= $${params.length}::date`);
+                    }
+                    if (rango.finParam) {
+                        params.push(rango.finParam);
+                        conds.push(`((c.fecha_emision AT TIME ZONE 'UTC') AT TIME ZONE 'America/Lima')::date <= $${params.length}::date`);
+                    }
+                    if (conds.length > 0) {
+                        whereClause = whereClause
+                            ? `${whereClause} AND ${conds.join(' AND ')}`
+                            : `WHERE ${conds.join(' AND ')}`;
+                    }
+                }
+            }
+
             const query = `
                 SELECT 
                     c.id_comprobante, c.id_pedido, c.id_cliente, c.id_ubicacion,
@@ -1633,6 +1695,8 @@ const facturaController = {
                     c.monto_igv, c.monto_total,
                     c.forma_pago, c.dias_credito, c.fecha_vencimiento_cuota,
                     TO_CHAR(c.fecha_vencimiento_cuota, 'YYYY-MM-DD') AS fecha_vencimiento_iso,
+                    TO_CHAR(((c.fecha_emision AT TIME ZONE 'UTC') AT TIME ZONE 'America/Lima'), 'YYYY-MM-DD') AS fecha_emision_lima,
+                    TO_CHAR(((c.fecha_emision AT TIME ZONE 'UTC') AT TIME ZONE 'America/Lima'), 'DD/MM/YYYY HH24:MI') AS fecha_emision_lima_texto,
                     c.estado_pago, c.fecha_pago,
                     CASE
                         WHEN c.forma_pago = 'CREDITO'
@@ -1689,6 +1753,9 @@ const facturaController = {
                 pool.query(`
                     SELECT 
                         c.*,
+                        TO_CHAR(c.fecha_vencimiento_cuota, 'YYYY-MM-DD') AS fecha_vencimiento_iso,
+                        TO_CHAR(((c.fecha_emision AT TIME ZONE 'UTC') AT TIME ZONE 'America/Lima'), 'YYYY-MM-DD') AS fecha_emision_lima,
+                        TO_CHAR(((c.fecha_emision AT TIME ZONE 'UTC') AT TIME ZONE 'America/Lima'), 'DD/MM/YYYY HH24:MI') AS fecha_emision_lima_texto,
                         COALESCE(c.id_ubicacion, p.id_ubicacion) AS id_ubicacion,
                         p.solicitado_por,
                         p.etiquetado,
@@ -2358,6 +2425,7 @@ const facturaController = {
             const query = `
                 SELECT 
                     np.*,
+                    TO_CHAR(COALESCE(np.fecha_emision, (np.creado_en AT TIME ZONE 'America/Lima')::date), 'YYYY-MM-DD') AS fecha_emision_lima,
                     u.nombre AS nombre_ubicacion,
                     usr.nombre_completo AS nombre_usuario,
                     cl.numero_documento AS cliente_documento_bd,
@@ -2791,41 +2859,11 @@ const facturaController = {
 
     obtenerResumenBoletasAuto: async (req, res) => {
         try {
-            const { fecha_inicio, fecha_fin, todo } = req.query;
-            const incluirTodo = todo === '1' || todo === 'true';
-
-            const validarYmd = (valor) => {
-                if (!/^\d{4}-\d{2}-\d{2}$/.test(String(valor || ''))) return false;
-                const [y, m, d] = String(valor).split('-').map(Number);
-                const dt = new Date(Date.UTC(y, m - 1, d));
-                return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
-            };
-
-            let inicioParam = null;
-            let finParam = null;
-
-            if (!incluirTodo) {
-                if (fecha_inicio && !validarYmd(fecha_inicio)) {
-                    return res.status(400).json({ exito: false, mensaje: 'Fecha de inicio inválida (usa formato YYYY-MM-DD).' });
-                }
-                if (fecha_fin && !validarYmd(fecha_fin)) {
-                    return res.status(400).json({ exito: false, mensaje: 'Fecha de fin inválida (usa formato YYYY-MM-DD).' });
-                }
-
-                const hoyLimaRes = await pool.query(
-                    "SELECT to_char(CURRENT_TIMESTAMP AT TIME ZONE 'America/Lima', 'YYYY-MM-DD') AS hoy"
-                );
-                const hoyLima = hoyLimaRes.rows[0].hoy;
-                inicioParam = fecha_inicio || hoyLima;
-                finParam = fecha_fin || fecha_inicio || hoyLima;
-
-                if (inicioParam > finParam) {
-                    return res.status(400).json({
-                        exito: false,
-                        mensaje: 'La fecha de inicio no puede ser mayor que la fecha fin.'
-                    });
-                }
+            const rango = await resolverRangoFechasLima(req.query, { defaultTodo: false });
+            if (rango.error) {
+                return res.status(400).json({ exito: false, mensaje: rango.error });
             }
+            const { incluirTodo, inicioParam, finParam } = rango;
 
             const [resTotal, resPorDia] = await Promise.all([
                 pool.query(`
@@ -2918,30 +2956,115 @@ const facturaController = {
 
     listarColaImpresion: async (req, res) => {
         try {
-            const { estado } = req.query;
-            const params = [];
-            let filtro = '';
-            if (estado && ['PENDIENTE', 'IMPRESO', 'OMITIDO'].includes(estado)) {
-                params.push(estado);
-                filtro = `WHERE q.estado = $1`;
+            const { estado, fecha_inicio, fecha_fin, todo, page, limit, paginado, exportar } = req.query;
+            const rango = await resolverRangoFechasLima(
+                { fecha_inicio, fecha_fin, todo },
+                { defaultTodo: true }
+            );
+            if (rango.error) {
+                return res.status(400).json({ exito: false, mensaje: rango.error });
             }
-            const { rows } = await pool.query(`
+
+            const dateParams = [];
+            const dateConds = [];
+            const colFechaLima = "(COALESCE(q.creado_en, (c.fecha_emision AT TIME ZONE 'UTC')) AT TIME ZONE 'America/Lima')::date";
+
+            if (!rango.incluirTodo) {
+                if (rango.inicioParam) {
+                    dateParams.push(rango.inicioParam);
+                    dateConds.push(`${colFechaLima} >= $${dateParams.length}::date`);
+                }
+                if (rango.finParam) {
+                    dateParams.push(rango.finParam);
+                    dateConds.push(`${colFechaLima} <= $${dateParams.length}::date`);
+                }
+            }
+
+            const dateWhere = dateConds.length > 0 ? `WHERE ${dateConds.join(' AND ')}` : '';
+            const conteosQuery = `
+                SELECT
+                    COUNT(*)::int AS total,
+                    COUNT(*) FILTER (WHERE q.estado = 'PENDIENTE')::int AS pendientes,
+                    COUNT(*) FILTER (WHERE q.estado = 'IMPRESO')::int AS impresas,
+                    COUNT(*) FILTER (WHERE q.estado = 'OMITIDO')::int AS omitidas
+                FROM cola_impresion_boletas q
+                JOIN comprobantes c ON q.id_comprobante = c.id_comprobante
+                ${dateWhere};
+            `;
+
+            const listParams = [...dateParams];
+            const listConds = [...dateConds];
+            const estadoNorm = String(estado || '').trim().toUpperCase();
+            if (estadoNorm && ['PENDIENTE', 'IMPRESO', 'OMITIDO'].includes(estadoNorm)) {
+                listParams.push(estadoNorm);
+                listConds.push(`q.estado = $${listParams.length}`);
+            }
+            const listWhere = listConds.length > 0 ? `WHERE ${listConds.join(' AND ')}` : '';
+
+            const usarPaginacion = page !== undefined || paginado === '1' || paginado === 'true';
+            const esExportacion = exportar === '1' || exportar === 'true';
+            const paginaNum = Math.max(1, parseInt(page, 10) || 1);
+            const limiteDefault = usarPaginacion ? 15 : (esExportacion ? 5000 : 120);
+            const limiteNum = Math.min(5000, Math.max(1, parseInt(limit, 10) || limiteDefault));
+            const offsetNum = usarPaginacion ? (paginaNum - 1) * limiteNum : 0;
+
+            listParams.push(limiteNum);
+            const limitIdx = listParams.length;
+            listParams.push(offsetNum);
+            const offsetIdx = listParams.length;
+
+            const selectQuery = `
                 SELECT
                     q.*,
-                    c.serie, c.correlativo, c.monto_total, c.peso_total,
+                    COUNT(*) OVER()::int AS total_filtrado,
+                    to_char(${colFechaLima}, 'YYYY-MM-DD') AS fecha_lima,
+                    to_char((COALESCE(q.creado_en, (c.fecha_emision AT TIME ZONE 'UTC')) AT TIME ZONE 'America/Lima'), 'DD/MM/YYYY HH24:MI') AS fecha_lima_texto,
+                    c.tipo_comprobante, c.serie, c.correlativo,
+                    c.monto_subtotal, c.monto_gravada, c.monto_exonerada, c.monto_inafecta,
+                    c.monto_igv, c.monto_total, c.peso_total,
+                    c.forma_pago, c.estado_sunat, c.modo_emision, c.mensaje_cdr,
                     c.fecha_emision, c.items_json, c.cadena_qr, c.codigo_hash,
                     c.monto_en_letras,
-                    cl.razon_social_o_nombre AS cliente_nombre,
-                    cl.numero_documento AS cliente_documento
+                    COALESCE(c.cliente_tipo_doc, cl.tipo_documento, '0') AS cliente_tipo_doc,
+                    COALESCE(c.cliente_nombre, cl.razon_social_o_nombre, 'CLIENTES VARIOS') AS cliente_nombre,
+                    COALESCE(c.cliente_numero_doc, cl.numero_documento, '00000000') AS cliente_documento,
+                    COALESCE(c.cliente_direccion, cl.direccion, 'Venta en Mostrador') AS cliente_direccion
                 FROM cola_impresion_boletas q
                 JOIN comprobantes c ON q.id_comprobante = c.id_comprobante
                 LEFT JOIN clientes cl ON c.id_cliente = cl.id_cliente
-                ${filtro}
-                ORDER BY CASE WHEN q.estado = 'PENDIENTE' THEN 0 ELSE 1 END, q.creado_en DESC
-                LIMIT 60;
-            `, params);
-            res.json({ exito: true, cola: rows });
+                ${listWhere}
+                ORDER BY CASE WHEN q.estado = 'PENDIENTE' THEN 0 ELSE 1 END, q.creado_en DESC, q.id_cola DESC
+                LIMIT $${limitIdx} OFFSET $${offsetIdx};
+            `;
+
+            const [resConteos, resCola] = await Promise.all([
+                pool.query(conteosQuery, dateParams),
+                pool.query(selectQuery, listParams)
+            ]);
+
+            const conteoRow = resConteos.rows[0] || {};
+            const totalFiltrado = resCola.rows[0]?.total_filtrado ?? 0;
+            const totalPages = Math.max(1, Math.ceil(totalFiltrado / limiteNum));
+            const filasLimpias = resCola.rows.map(({ total_filtrado: _omit, ...resto }) => resto);
+
+            res.json({
+                exito: true,
+                cola: filasLimpias,
+                conteos: {
+                    total: Number(conteoRow.total || 0),
+                    pendientes: Number(conteoRow.pendientes || 0),
+                    impresas: Number(conteoRow.impresas || 0),
+                    omitidas: Number(conteoRow.omitidas || 0)
+                },
+                paginacion: {
+                    page: paginaNum,
+                    limit: limiteNum,
+                    total_filtrado: Number(totalFiltrado || 0),
+                    total_pages: totalPages
+                }
+            });
         } catch (error) {
+            console.error('Error al consultar la cola de impresión:', error);
             res.status(500).json({ exito: false, mensaje: 'Error al consultar la cola de impresión.' });
         }
     },
@@ -3124,17 +3247,41 @@ const facturaController = {
 
     listarGres: async (req, res) => {
         try {
+            const { fecha_inicio, fecha_fin, todo } = req.query;
+            const params = [];
+            let whereClause = '';
+            if (fecha_inicio || fecha_fin) {
+                const rango = await resolverRangoFechasLima({ fecha_inicio, fecha_fin, todo }, { defaultTodo: true });
+                if (rango.error) {
+                    return res.status(400).json({ exito: false, mensaje: rango.error });
+                }
+                if (!rango.incluirTodo) {
+                    const conds = [];
+                    if (rango.inicioParam) {
+                        params.push(rango.inicioParam);
+                        conds.push(`(g.fecha_emision AT TIME ZONE 'America/Lima')::date >= $${params.length}::date`);
+                    }
+                    if (rango.finParam) {
+                        params.push(rango.finParam);
+                        conds.push(`(g.fecha_emision AT TIME ZONE 'America/Lima')::date <= $${params.length}::date`);
+                    }
+                    if (conds.length > 0) whereClause = `WHERE ${conds.join(' AND ')}`;
+                }
+            }
             const { rows } = await pool.query(`
                 SELECT
                     g.*,
                     TO_CHAR(g.fecha_inicio_traslado, 'YYYY-MM-DD') AS fecha_inicio_traslado_iso,
+                    TO_CHAR((g.fecha_emision AT TIME ZONE 'America/Lima'), 'YYYY-MM-DD') AS fecha_emision_lima,
+                    TO_CHAR((g.fecha_emision AT TIME ZONE 'America/Lima'), 'DD/MM/YYYY HH24:MI') AS fecha_emision_lima_texto,
                     c.serie AS factura_serie,
                     c.correlativo AS factura_correlativo
                 FROM guias_remision g
                 LEFT JOIN comprobantes c ON g.id_comprobante = c.id_comprobante
+                ${whereClause}
                 ORDER BY g.id_gre DESC
-                LIMIT 120;
-            `);
+                LIMIT 2000;
+            `, params);
             res.json({ exito: true, guias: rows });
         } catch (error) {
             res.status(500).json({ exito: false, mensaje: 'Error al listar Guías de Remisión.' });

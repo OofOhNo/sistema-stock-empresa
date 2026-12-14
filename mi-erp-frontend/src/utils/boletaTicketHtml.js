@@ -1,5 +1,5 @@
 import { generarSvgQrString } from './qrSunat';
-import { escaparHtml } from './htmlPrint';
+import { escaparHtml, imprimirHtmlEnIframe } from './htmlPrint';
 
 /**
  * Construye el HTML de ticket térmico (80 mm) para una boleta de la cola automática.
@@ -79,33 +79,6 @@ export function construirHtmlBoletaTicket(item) {
  */
 export async function imprimirBoletaEnIframe(item, iframeRef) {
   const { numero, html } = construirHtmlBoletaTicket(item);
-
-  if (!iframeRef.current) {
-    const ifr = document.createElement('iframe');
-    ifr.style.position = 'fixed';
-    ifr.style.right = '0';
-    ifr.style.bottom = '0';
-    ifr.style.width = '0';
-    ifr.style.height = '0';
-    ifr.style.border = '0';
-    document.body.appendChild(ifr);
-    iframeRef.current = ifr;
-  }
-
-  const win = iframeRef.current?.contentWindow;
-  if (!win) {
-    throw new Error('No se pudo inicializar el visor de impresión.');
-  }
-
-  const doc = win.document;
-  doc.open();
-  doc.write(html);
-  doc.close();
-
-  await new Promise((r) => setTimeout(r, 250));
-  const winActual = iframeRef.current?.contentWindow;
-  if (!winActual) return numero;
-  winActual.focus();
-  winActual.print();
+  await imprimirHtmlEnIframe(html, iframeRef);
   return numero;
 }

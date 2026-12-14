@@ -19,14 +19,23 @@ import {
   Receipt,
   TrendingUp,
   ChevronDown,
-  ChevronUp
+  ChevronUp,
+  Eye
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../../api';
 import { imprimirBoletaEnIframe } from '../../utils/boletaTicketHtml';
+import { imprimirComprobanteA4 } from '../../utils/comprobanteA4Html';
+import {
+  obtenerHoyLimaYmd,
+  calcularRangoPresetLima
+} from '../../utils/fechasLima';
 import { exportarTablaExcel } from '../../utils/excelExport';
 import BotonExportarExcel from '../BotonExportarExcel';
 import SelectorDecreceStock from './SelectorDecreceStock';
+import FiltroFechasBarra from './FiltroFechasBarra';
+import PaginacionLista from './PaginacionLista';
+import ModalComprobanteA4 from './ModalComprobanteA4';
 
 const CONFIG_INICIAL = {
   activo: false,
@@ -55,45 +64,6 @@ const PROGRESO_TOPE_INICIAL = {
   tope_alcanzado: false,
   tope_acumulado_desde: null
 };
-
-function obtenerHoyLimaYmd() {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'America/Lima',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit'
-  }).format(new Date());
-}
-
-function desplazarDiasYmd(ymd, deltaDias) {
-  const [y, m, d] = ymd.split('-').map(Number);
-  const dt = new Date(Date.UTC(y, m - 1, d + deltaDias));
-  return dt.toISOString().slice(0, 10);
-}
-
-function calcularRangoPreset(preset) {
-  const hoy = obtenerHoyLimaYmd();
-  const [y, m] = hoy.split('-').map(Number);
-  if (preset === 'HOY') {
-    return { fecha_inicio: hoy, fecha_fin: hoy, todo: false };
-  }
-  if (preset === 'ULTIMOS_7') {
-    return { fecha_inicio: desplazarDiasYmd(hoy, -6), fecha_fin: hoy, todo: false };
-  }
-  if (preset === 'ESTE_MES') {
-    return { fecha_inicio: `${y}-${String(m).padStart(2, '0')}-01`, fecha_fin: hoy, todo: false };
-  }
-  if (preset === 'MES_ANTERIOR') {
-    const inicioPrev = new Date(Date.UTC(y, m - 2, 1));
-    const finPrev = new Date(Date.UTC(y, m - 1, 0));
-    return {
-      fecha_inicio: inicioPrev.toISOString().slice(0, 10),
-      fecha_fin: finPrev.toISOString().slice(0, 10),
-      todo: false
-    };
-  }
-  return { fecha_inicio: '', fecha_fin: '', todo: true };
-}
 
 function formatearMonedaSoles(valor) {
   return Number(valor || 0).toLocaleString('es-PE', {
@@ -241,6 +211,7 @@ function obtenerBadgeEstadoCola(estado) {
 
 export default function PanelBoletasAutomaticas({
   ubicaciones = [],
+  configSunat = {},
   onBoletaGenerada,
   puedeEditar = true
 }) {
@@ -254,17 +225,21 @@ export default function PanelBoletasAutomaticas({
   const [errores, setErrores] = useState({});
   const [hayCambios, setHayCambios] = useState(false);
   const [cola, setCola] = useState([]);
+  const [conteosCola, setConteosCola] = useState({ total: 0, pendientes: 0, impresas: 0, omitidas: 0 });
   const [filtroCola, setFiltroCola] = useState('TODAS');
+  const [filtroFechaCola, setFiltroFechaCola] = useState(() => calcularRangoPresetLima('TODO'));
+  const [paginaCola, setPaginaCola] = useState(1);
+  const [porPaginaCola, setPorPaginaCola] = useState(15);
+  const [totalFiltradoCola, setTotalFiltradoCola] = useState(0);
+  const [modalBoletaA4, setModalBoletaA4] = useState(null);
   const [cargando, setCargando] = useState(true);
+  const [cargandoCola, setCargandoCola] = useState(false);
   const [guardando, setGuardando] = useState(false);
   const [reiniciandoTope, setReiniciandoTope] = useState(false);
   const [generandoAhora, setGenerandoAhora] = useState(false);
   const [imprimiendoId, setImprimiendoId] = useState(null);
 
-  const [filtroPeriodo, setFiltroPeriodo] = useState(() => ({
-    preset: 'HOY',
-    ...calcularRangoPreset('HOY')
-  }));
+  const [filtroPeriodo, setFiltroPeriodo] = useState(() => calcularRangoPresetLima('HOY'));
   const [resumenPeriodo, setResumenPeriodo] = useState({
     cantidad_boletas: 0,
     total_facturado: 0,
@@ -282,11 +257,16 @@ export default function PanelBoletasAutomaticas({
   const iframePrintRef = useRef(null);
   const prevActivoRef = useRef(false);
   const filtroPeriodoRef = useRef(filtroPeriodo);
+  const colaQueryRef = useRef({ filtroCola, filtroFechaCola, paginaCola, porPaginaCola });
   const onBoletaGeneradaRef = useRef(onBoletaGenerada);
 
   useEffect(() => {
     filtroPeriodoRef.current = filtroPeriodo;
   }, [filtroPeriodo]);
+
+  useEffect(() => {
+    colaQueryRef.current = { filtroCola, filtroFechaCola, paginaCola, porPaginaCola };
+  }, [filtroCola, filtroFechaCola, paginaCola, porPaginaCola]);
 
   useEffect(() => {
     onBoletaGeneradaRef.current = onBoletaGenerada;
@@ -302,6 +282,53 @@ export default function PanelBoletasAutomaticas({
           fecha_inicio: periodo?.fecha_inicio || obtenerHoyLimaYmd(),
           fecha_fin: periodo?.fecha_fin || periodo?.fecha_inicio || obtenerHoyLimaYmd()
         };
+
+  const buildColaParams = (opts = colaQueryRef.current) => {
+    const f = opts?.filtroFechaCola;
+    const base = {
+      estado: opts?.filtroCola || 'TODAS',
+      page: opts?.paginaCola || 1,
+      limit: opts?.porPaginaCola || 15,
+      paginado: 1
+    };
+    if (f && !f.todo && (f.fecha_inicio || f.fecha_fin)) {
+      return {
+        ...base,
+        fecha_inicio: f.fecha_inicio || f.fecha_fin,
+        fecha_fin: f.fecha_fin || f.fecha_inicio
+      };
+    }
+    return { ...base, todo: '1' };
+  };
+
+  const aplicarRespuestaCola = (data) => {
+    setCola(data?.cola || []);
+    if (data?.conteos) {
+      setConteosCola({
+        total: Number(data.conteos.total || 0),
+        pendientes: Number(data.conteos.pendientes || 0),
+        impresas: Number(data.conteos.impresas || 0),
+        omitidas: Number(data.conteos.omitidas || 0)
+      });
+    }
+    setTotalFiltradoCola(Number(data?.paginacion?.total_filtrado ?? (data?.cola || []).length));
+  };
+
+  const cargarCola = useCallback(async (opts = colaQueryRef.current, silencioso = false) => {
+    if (!silencioso) setCargandoCola(true);
+    try {
+      const res = await api.get('/facturacion/boletas-auto/cola', {
+        params: buildColaParams(opts)
+      });
+      aplicarRespuestaCola(res.data);
+    } catch (err) {
+      if (!silencioso) {
+        toast.error(err.response?.data?.mensaje || 'No se pudo cargar la cola de boletas.');
+      }
+    } finally {
+      if (!silencioso) setCargandoCola(false);
+    }
+  }, []);
 
   const cargarResumenPeriodo = useCallback(async (periodo = filtroPeriodoRef.current, silencioso = false) => {
     if (!silencioso) setCargandoResumen(true);
@@ -325,7 +352,9 @@ export default function PanelBoletasAutomaticas({
     try {
       const [cfgRes, colaRes, resResumen] = await Promise.all([
         api.get('/facturacion/boletas-auto/config'),
-        api.get('/facturacion/boletas-auto/cola'),
+        api.get('/facturacion/boletas-auto/cola', {
+          params: buildColaParams(colaQueryRef.current)
+        }),
         api.get('/facturacion/boletas-auto/resumen', {
           params: buildResumenParams(filtroPeriodoRef.current)
         })
@@ -358,7 +387,7 @@ export default function PanelBoletasAutomaticas({
           onBoletaGeneradaRef.current?.();
         }
       }
-      setCola(colaRes.data?.cola || []);
+      aplicarRespuestaCola(colaRes.data);
       if (resResumen.data?.resumen) setResumenPeriodo(resResumen.data.resumen);
       setPorDiaPeriodo(resResumen.data?.por_dia || []);
     } catch (err) {
@@ -376,7 +405,9 @@ export default function PanelBoletasAutomaticas({
       try {
         const [cfgRes, colaRes, resResumen] = await Promise.all([
           api.get('/facturacion/boletas-auto/config'),
-          api.get('/facturacion/boletas-auto/cola'),
+          api.get('/facturacion/boletas-auto/cola', {
+            params: buildColaParams(colaQueryRef.current)
+          }),
           api.get('/facturacion/boletas-auto/resumen', {
             params: buildResumenParams(filtroPeriodoRef.current)
           })
@@ -397,7 +428,7 @@ export default function PanelBoletasAutomaticas({
           setHayCambios(false);
           setErrores({});
         }
-        setCola(colaRes.data?.cola || []);
+        aplicarRespuestaCola(colaRes.data);
         if (resResumen.data?.resumen) setResumenPeriodo(resResumen.data.resumen);
         setPorDiaPeriodo(resResumen.data?.por_dia || []);
       } catch (err) {
@@ -591,8 +622,7 @@ export default function PanelBoletasAutomaticas({
   };
 
   const seleccionarPresetPeriodo = (preset) => {
-    const rango = calcularRangoPreset(preset);
-    const nuevo = { preset, ...rango };
+    const nuevo = calcularRangoPresetLima(preset);
     setFiltroPeriodo(nuevo);
     void cargarResumenPeriodo(nuevo);
   };
@@ -620,7 +650,6 @@ export default function PanelBoletasAutomaticas({
   const cambiarEstadoCola = async (idCola, estado) => {
     try {
       await api.patch(`/facturacion/boletas-auto/cola/${idCola}/estado`, { estado });
-      setCola((prev) => prev.map((c) => (c.id_cola === idCola ? { ...c, estado } : c)));
       toast.success(
         estado === 'IMPRESO'
           ? 'Boleta marcada como impresa.'
@@ -628,13 +657,32 @@ export default function PanelBoletasAutomaticas({
             ? 'Boleta omitida de la cola.'
             : 'Boleta devuelta a la cola por imprimir.'
       );
+      await cargarCola(colaQueryRef.current, true);
     } catch (err) {
       toast.error(err.response?.data?.mensaje || 'No se pudo actualizar el estado en la cola.');
     }
   };
 
+  const construirDatosBoletaA4 = (item) => {
+    const modo = String(item?.modo_emision || configSunat?.modo_integracion || 'DEMO_NUBEFACT').toUpperCase();
+    return {
+      comprobante: {
+        ...item,
+        tipo_comprobante: item?.tipo_comprobante || '03',
+        fecha_emision_lima: item?.fecha_lima,
+        fecha_emision_lima_texto: item?.fecha_lima_texto
+      },
+      emisor: configSunat || {},
+      items: Array.isArray(item?.items_json) ? item.items_json : [],
+      infoModo: {
+        etiqueta: modo === 'APISPERU' ? 'APIsPERU · SUNAT Real' : (modo === 'NUBEFACT_REAL' ? 'NubeFact · SUNAT Real' : 'Demo Sandbox (No SUNAT)'),
+        esReal: modo === 'APISPERU' || modo === 'NUBEFACT_REAL'
+      }
+    };
+  };
+
   const imprimirManualmente = async (item) => {
-    setImprimiendoId(item.id_cola);
+    setImprimiendoId(`t-${item.id_cola}`);
     try {
       const numero = await imprimirBoletaEnIframe(item, iframePrintRef);
       toast.success(`Ticket ${numero} enviado a impresión.`);
@@ -645,11 +693,88 @@ export default function PanelBoletasAutomaticas({
     }
   };
 
-  const pendientes = cola.filter((c) => c.estado === 'PENDIENTE').length;
-  const impresas = cola.filter((c) => c.estado === 'IMPRESO').length;
-  const omitidas = cola.filter((c) => c.estado === 'OMITIDO').length;
-  const colaFiltrada =
-    filtroCola === 'TODAS' ? cola : cola.filter((c) => c.estado === filtroCola);
+  const imprimirBoletaFormatoA4 = async (item) => {
+    setImprimiendoId(`a4-${item.id_cola}`);
+    try {
+      const datos = construirDatosBoletaA4(item);
+      await imprimirComprobanteA4(datos.comprobante, datos.emisor, datos.items, iframePrintRef);
+      toast.success(`Boleta ${item.serie}-${String(item.correlativo).padStart(8, '0')} lista en A4.`);
+    } catch (err) {
+      toast.error(err.message || 'No se pudo abrir el formato A4 para imprimir.');
+    } finally {
+      setImprimiendoId(null);
+    }
+  };
+
+  const seleccionarFiltroColaEstado = (nuevoEstado) => {
+    setFiltroCola(nuevoEstado);
+    setPaginaCola(1);
+    const nextOpts = { filtroCola: nuevoEstado, filtroFechaCola, paginaCola: 1, porPaginaCola };
+    colaQueryRef.current = nextOpts;
+    void cargarCola(nextOpts);
+  };
+
+  const cambiarFiltroFechaCola = (nuevoFiltro) => {
+    setFiltroFechaCola(nuevoFiltro);
+    setPaginaCola(1);
+    const nextOpts = { filtroCola, filtroFechaCola: nuevoFiltro, paginaCola: 1, porPaginaCola };
+    colaQueryRef.current = nextOpts;
+    void cargarCola(nextOpts);
+  };
+
+  const cambiarPaginaCola = (nuevaPagina) => {
+    setPaginaCola(nuevaPagina);
+    const nextOpts = { filtroCola, filtroFechaCola, paginaCola: nuevaPagina, porPaginaCola };
+    colaQueryRef.current = nextOpts;
+    void cargarCola(nextOpts);
+  };
+
+  const cambiarPorPaginaCola = (nuevoLimite) => {
+    setPorPaginaCola(nuevoLimite);
+    setPaginaCola(1);
+    const nextOpts = { filtroCola, filtroFechaCola, paginaCola: 1, porPaginaCola: nuevoLimite };
+    colaQueryRef.current = nextOpts;
+    void cargarCola(nextOpts);
+  };
+
+  const exportarColaExcel = async () => {
+    try {
+      const params = {
+        ...buildColaParams({ filtroCola, filtroFechaCola, paginaCola: 1, porPaginaCola: 5000 }),
+        exportar: '1'
+      };
+      delete params.page;
+      delete params.paginado;
+      const res = await api.get('/facturacion/boletas-auto/cola', { params });
+      const filasExport = res.data?.cola || cola;
+      exportarTablaExcel({
+        nombreArchivo: 'facturacion_boletas_automaticas_cola',
+        nombreHoja: 'Boletas Auto',
+        filas: filasExport,
+        columnas: [
+          { header: 'Boleta', value: (r) => `${r.serie}-${String(r.correlativo).padStart(8, '0')}` },
+          { header: 'Cliente', value: (r) => r.cliente_nombre || 'CLIENTES VARIOS' },
+          { header: 'Fecha / Hora (Lima)', value: (r) => r.fecha_lima_texto || formatearFechaLima(r.creado_en, true) || '' },
+          {
+            header: 'Productos',
+            value: (r) =>
+              Array.isArray(r.items_json)
+                ? r.items_json.map((it) => `${it.descripcion} (${Number(it.cantidad || 0).toFixed(2)} kg)`).join(', ')
+                : ''
+          },
+          { header: 'Total (S/)', value: (r) => Number(r.monto_total || 0) },
+          { header: 'Estado Cola', key: 'estado' }
+        ]
+      });
+    } catch {
+      toast.error('No se pudo exportar la cola de boletas.');
+    }
+  };
+
+  const pendientes = conteosCola.pendientes;
+  const impresas = conteosCola.impresas;
+  const omitidas = conteosCola.omitidas;
+  const colaFiltrada = cola;
 
   const sedeSeleccionada =
     ubicaciones.find((u) => String(u.id_ubicacion) === String(idUbicacionEfectivo))?.nombre ||
@@ -1421,17 +1546,17 @@ export default function PanelBoletasAutomaticas({
             <Printer size={19} className="text-indigo-600 mt-0.5 shrink-0" />
             <div>
               <h4 className="font-bold text-blue-950 text-base">
-                2. Cola de Impresión de Boletas ({pendientes} por imprimir)
+                2. Cola de Impresión de Boletas ({pendientes} por imprimir · {conteosCola.total} en el rango)
               </h4>
               <p className="text-xs text-slate-500">
-                Aquí aparecen las boletas creadas por el generador. Puedes imprimir el ticket directo o cambiar su estado.
+                Filtra por día o rango de fechas y navega por páginas (1, 2, 3...) sin acumular todas en una sola lista.
               </p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
             {[
-              { id: 'TODAS', label: `Todas (${cola.length})` },
+              { id: 'TODAS', label: `Todas (${conteosCola.total})` },
               { id: 'PENDIENTE', label: `Por imprimir (${pendientes})` },
               { id: 'IMPRESO', label: `Impresas (${impresas})` },
               { id: 'OMITIDO', label: `Omitidas (${omitidas})` }
@@ -1439,7 +1564,7 @@ export default function PanelBoletasAutomaticas({
               <button
                 key={f.id}
                 type="button"
-                onClick={() => setFiltroCola(f.id)}
+                onClick={() => seleccionarFiltroColaEstado(f.id)}
                 className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
                   filtroCola === f.id
                     ? 'bg-indigo-600 text-white shadow-2xs'
@@ -1452,40 +1577,29 @@ export default function PanelBoletasAutomaticas({
 
             <button
               type="button"
-              onClick={() => cargarTodo(hayCambios)}
-              disabled={cargando}
+              onClick={() => cargarCola(colaQueryRef.current)}
+              disabled={cargando || cargandoCola}
               className="p-2 text-slate-600 hover:bg-slate-200 rounded-xl border border-slate-200 bg-white cursor-pointer"
               title="Actualizar cola de impresión"
             >
-              <RefreshCw size={15} className={cargando ? 'animate-spin' : ''} />
+              <RefreshCw size={15} className={cargando || cargandoCola ? 'animate-spin' : ''} />
             </button>
 
             <BotonExportarExcel
-              onClick={() =>
-                exportarTablaExcel({
-                  nombreArchivo: 'facturacion_boletas_automaticas_cola',
-                  nombreHoja: 'Boletas Auto',
-                  filas: cola,
-                  columnas: [
-                    { header: 'Boleta', value: (r) => `${r.serie}-${String(r.correlativo).padStart(8, '0')}` },
-                    { header: 'Cliente', value: (r) => r.cliente_nombre || 'CLIENTES VARIOS' },
-                    { header: 'Fecha / Hora (Lima)', value: (r) => formatearFechaLima(r.creado_en, true) || '' },
-                    {
-                      header: 'Productos',
-                      value: (r) =>
-                        Array.isArray(r.items_json)
-                          ? r.items_json.map((it) => `${it.descripcion} (${Number(it.cantidad || 0).toFixed(2)} kg)`).join(', ')
-                          : ''
-                    },
-                    { header: 'Total (S/)', value: (r) => Number(r.monto_total || 0) },
-                    { header: 'Estado Cola', key: 'estado' }
-                  ]
-                })
-              }
+              onClick={exportarColaExcel}
               label="Exportar Excel (Cola)"
-              cantidad={cola.length}
+              cantidad={totalFiltradoCola}
             />
           </div>
+        </div>
+
+        <div className="px-5 py-3 border-b border-slate-100 bg-slate-50/30">
+          <FiltroFechasBarra
+            filtro={filtroFechaCola}
+            onChange={cambiarFiltroFechaCola}
+            etiqueta="Fecha de emisión:"
+            compact
+          />
         </div>
 
         <div className="overflow-x-auto">
@@ -1504,9 +1618,11 @@ export default function PanelBoletasAutomaticas({
               {colaFiltrada.length === 0 ? (
                 <tr>
                   <td colSpan={6} className="py-10 text-center text-slate-400 text-xs">
-                    {cola.length === 0
-                      ? 'Todavía no hay boletas generadas en la cola. Pulsa "Play — Activar Automático" o "Emitir 1 Boleta Ahora" para probar.'
-                      : 'No hay boletas en este filtro.'}
+                    {cargandoCola
+                      ? 'Cargando boletas automáticas...'
+                      : conteosCola.total === 0
+                        ? 'No hay boletas registradas para el rango de fechas elegido.'
+                        : 'No hay boletas con este estado en el rango seleccionado.'}
                   </td>
                 </tr>
               ) : (
@@ -1527,7 +1643,7 @@ export default function PanelBoletasAutomaticas({
                         </span>
                       </td>
                       <td className="py-3 px-4 text-xs text-slate-600">
-                        {formatearFechaLima(item.creado_en, true) || '—'}
+                        {item.fecha_lima_texto || formatearFechaLima(item.creado_en, true) || '—'}
                       </td>
                       <td className="py-3 px-4 text-xs text-slate-600 max-w-xs">
                         {resumenProductos || `${item.cantidad_items || 0} producto(s)`}
@@ -1546,13 +1662,34 @@ export default function PanelBoletasAutomaticas({
                         <div className="inline-flex flex-wrap justify-end items-center gap-1.5">
                           <button
                             type="button"
-                            onClick={() => imprimirManualmente(item)}
-                            disabled={imprimiendoId === item.id_cola}
-                            className="min-h-[36px] px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
-                            title="Abrir ticket de boleta para imprimir"
+                            onClick={() => setModalBoletaA4(construirDatosBoletaA4(item))}
+                            className="min-h-[34px] px-2.5 py-1 rounded-lg bg-slate-100 text-slate-800 hover:bg-slate-200 border border-slate-200 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                            title="Ver vista previa completa A4"
+                          >
+                            <Eye size={13} />
+                            <span>Ver A4</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => imprimirBoletaFormatoA4(item)}
+                            disabled={imprimiendoId === `a4-${item.id_cola}`}
+                            className="min-h-[34px] px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200 text-xs font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                            title="Imprimir en hoja A4 completa"
                           >
                             <Printer size={13} />
-                            <span>Imprimir</span>
+                            <span>A4</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => imprimirManualmente(item)}
+                            disabled={imprimiendoId === `t-${item.id_cola}`}
+                            className="min-h-[34px] px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 hover:bg-amber-100 border border-amber-200 text-xs font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                            title="Imprimir ticket térmico 80mm"
+                          >
+                            <Printer size={13} />
+                            <span>Ticket</span>
                           </button>
 
                           {puedeEditar && item.estado === 'PENDIENTE' && (
@@ -1560,7 +1697,7 @@ export default function PanelBoletasAutomaticas({
                               <button
                                 type="button"
                                 onClick={() => cambiarEstadoCola(item.id_cola, 'IMPRESO')}
-                                className="min-h-[36px] px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                                className="min-h-[34px] px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
                                 title="Marcar manualmente como ya impresa"
                               >
                                 <CheckCircle2 size={13} />
@@ -1569,7 +1706,7 @@ export default function PanelBoletasAutomaticas({
                               <button
                                 type="button"
                                 onClick={() => cambiarEstadoCola(item.id_cola, 'OMITIDO')}
-                                className="min-h-[36px] px-2.5 py-1 rounded-lg bg-slate-100 text-slate-600 hover:bg-slate-200 border border-slate-200 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                                className="min-h-[34px] px-2.5 py-1 rounded-lg bg-slate-100 text-slate-600 hover:bg-slate-200 border border-slate-200 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
                                 title="Saltar impresión de esta boleta"
                               >
                                 <Ban size={13} />
@@ -1582,7 +1719,7 @@ export default function PanelBoletasAutomaticas({
                             <button
                               type="button"
                               onClick={() => cambiarEstadoCola(item.id_cola, 'PENDIENTE')}
-                              className="min-h-[36px] px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 border border-slate-200 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                              className="min-h-[34px] px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 border border-slate-200 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
                               title="Volver a poner en lista por imprimir"
                             >
                               <RotateCcw size={13} />
@@ -1598,7 +1735,25 @@ export default function PanelBoletasAutomaticas({
             </tbody>
           </table>
         </div>
+
+        <PaginacionLista
+          paginaActual={paginaCola}
+          totalRegistros={totalFiltradoCola}
+          porPagina={porPaginaCola}
+          onCambiarPagina={cambiarPaginaCola}
+          onCambiarPorPagina={cambiarPorPaginaCola}
+          etiquetaItem="boletas automáticas"
+        />
       </div>
+
+      {modalBoletaA4 && (
+        <ModalComprobanteA4
+          modalPdf={modalBoletaA4}
+          configSunat={configSunat}
+          infoModo={modalBoletaA4.infoModo}
+          onClose={() => setModalBoletaA4(null)}
+        />
+      )}
     </div>
   );
 }
