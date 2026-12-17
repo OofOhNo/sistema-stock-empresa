@@ -674,11 +674,11 @@ function construirPayloadApisperuGre({
         undPesoTotal: normalizarUnidadSunat(unidadPeso, 'KGM'),
         numBultos: Math.max(1, parseInt(numeroBultos, 10) || 1),
         partida: {
-            ubigeo: String(partidaUbigeo || '').trim(),
+            ubigueo: String(partidaUbigeo || '').trim(),
             direccion: String(partidaDireccion || '').trim().slice(0, 200)
         },
         llegada: {
-            ubigeo: String(llegadaUbigeo || '').trim(),
+            ubigueo: String(llegadaUbigeo || '').trim(),
             direccion: String(llegadaDir || '').trim().slice(0, 200)
         }
     };
@@ -785,10 +785,10 @@ function construirPayloadApisperuGre({
 async function enviarGreApisperu({ payloadApisperu, configEmisor, cadenaQrLocal }) {
     const { baseUrl, token } = obtenerCredencialesApisperu(configEmisor);
 
-    if (!/^\d{6}$/.test(payloadApisperu.envio?.partida?.ubigeo || '')) {
+    if (!/^\d{6}$/.test(payloadApisperu.envio?.partida?.ubigueo || '')) {
         throw new Error('Para emitir una GRE real a SUNAT, el Ubigeo del Punto de Partida debe tener 6 dígitos (ej. 040101).');
     }
-    if (!/^\d{6}$/.test(payloadApisperu.envio?.llegada?.ubigeo || '')) {
+    if (!/^\d{6}$/.test(payloadApisperu.envio?.llegada?.ubigueo || '')) {
         throw new Error('Para emitir una GRE real a SUNAT, el Ubigeo del Punto de Llegada debe tener 6 dígitos.');
     }
     if (!payloadApisperu.destinatario?.numDoc) {

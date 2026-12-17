@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import toast from 'react-hot-toast';
-import { X, Truck, Plus, Trash2, Loader2 } from 'lucide-react';
+import { X, Truck, Plus, Trash2, Loader2, Eye } from 'lucide-react';
 import api from '../../api';
 import SeccionGreFactura from './SeccionGreFactura';
 import SelectorDecreceStock from './SelectorDecreceStock';
 import SelectorProductoBuscador from './SelectorProductoBuscador';
+import GrePdfModal from './GrePdfModal';
 import { crearEstadoGreInicial, validarFormularioGre } from './greUtils';
 
 const MOTIVOS_GRE = [
@@ -40,8 +41,10 @@ export default function ModalGreSuelta({
     { id_producto: '', es_varios: true, codigo_bien: '', descripcion: '', codigo_unidad_sunat: 'KGM', unidad_medida: 'Kilogramo', cantidad: 1 }
   ]);
   const [pesoBrutoTotal, setPesoBrutoTotal] = useState('1');
+  const [pesoEditadoManual, setPesoEditadoManual] = useState(false);
   const [greForm, setGreForm] = useState(() => crearEstadoGreInicial(catalogosGre));
   const [enviando, setEnviando] = useState(false);
+  const [previewDraft, setPreviewDraft] = useState(null);
 
   const esTrasladoInterno = motivoTraslado === 'Traslado entre establecimientos de la misma empresa';
 
@@ -66,7 +69,8 @@ export default function ModalGreSuelta({
     }
   };
 
-  const recalcularPesoSugerido = (lista) => {
+  const recalcularPesoSugerido = (lista, forzar = false) => {
+    if (pesoEditadoManual && !forzar) return;
     const suma = lista.reduce((acc, it) => acc + (Number(it.cantidad) || 0), 0);
     if (suma > 0) setPesoBrutoTotal(String(+suma.toFixed(2)));
   };
@@ -76,6 +80,54 @@ export default function ModalGreSuelta({
       const next = prev.map((it, i) => (i === idx ? { ...it, ...patch } : it));
       recalcularPesoSugerido(next);
       return next;
+    });
+  };
+
+  const handleAbrirPreview = () => {
+    const bienesValidos = items.filter((it) => it.descripcion?.trim() || Number(it.cantidad) > 0);
+    const partidaSel = (catalogosGre?.puntos_partida || []).find(
+      (p) => String(p.id_punto_partida) === String(greForm.id_punto_partida)
+    ) || catalogosGre?.puntos_partida?.[0] || {};
+    const compSel = (comprobantes || []).find((c) => String(c.id_comprobante) === String(idComprobante)) || null;
+
+    setPreviewDraft({
+      serie: configSunat?.serie_gre_remitente || 'T001',
+      correlativo: 0,
+      tipo_gre: 'REMITENTE',
+      fecha_emision: new Date().toISOString(),
+      fecha_inicio_traslado_iso: greForm.fecha_inicio_traslado || '',
+      motivo_traslado: motivoTraslado,
+      destinatario_tipo_doc: destTipoDoc,
+      destinatario_num_doc: destNumDoc.trim() || '-',
+      destinatario_razon_social: destRazon.trim() || 'DESTINATARIO POR DEFINIR',
+      punto_partida_ubigeo: partidaSel.ubigeo || greForm.punto_partida_ubigeo || '',
+      punto_partida_direccion: partidaSel.direccion || greForm.punto_partida_direccion || '',
+      punto_llegada_ubigeo: greForm.punto_llegada_ubigeo || '',
+      punto_llegada_direccion: greForm.punto_llegada_direccion || '',
+      modalidad_traslado: greForm.modalidad_traslado || 'Privado',
+      vehiculo_placa: greForm.vehiculo_placa || '',
+      conductor_nombres: greForm.conductor_nombres || '',
+      conductor_num_doc: greForm.conductor_num_doc || '',
+      conductor_licencia: greForm.conductor_licencia || '',
+      transportista_ruc: greForm.transportista_ruc || '',
+      transportista_razon_social: greForm.transportista_razon_social || '',
+      transportista_nro_mtc: greForm.transportista_nro_mtc || '',
+      peso_bruto_total: Number(pesoBrutoTotal || 0),
+      unidad_peso_bruto: 'KGM',
+      numero_de_bultos: Number(greForm.numero_de_bultos || 1),
+      observaciones: observaciones.trim() || String(greForm.observaciones || '').trim(),
+      factura_serie: compSel?.serie || null,
+      factura_correlativo: compSel?.correlativo || null,
+      bienes_json: bienesValidos.map((it, idx) => ({
+        orden: idx + 1,
+        bien_normalizado: Boolean(greForm.bien_normalizado),
+        codigo_bien: it.codigo_bien || `BIEN-${idx + 1}`,
+        codigo_sunat: greForm.codigo_sunat || '',
+        descripcion: (it.descripcion || 'Bien sin descripción').trim(),
+        unidad_medida: it.unidad_medida || 'Kilogramo',
+        codigo_unidad_sunat: it.codigo_unidad_sunat || 'KGM',
+        cantidad: Number(it.cantidad || 0)
+      }))
     });
   };
 
@@ -221,14 +273,31 @@ export default function ModalGreSuelta({
             </div>
 
             <div>
-              <label className="block font-bold text-slate-700 mb-1">Peso Bruto Total (KGM) *</label>
+              <div className="flex items-center justify-between mb-1">
+                <label className="block font-bold text-slate-700">Peso Bruto Total (KGM) *</label>
+                {pesoEditadoManual && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPesoEditadoManual(false);
+                      recalcularPesoSugerido(items, true);
+                    }}
+                    className="text-[10px] font-bold text-sky-700 hover:underline cursor-pointer"
+                  >
+                    Auto-calcular
+                  </button>
+                )}
+              </div>
               <input
                 type="number"
                 step="0.01"
                 min="0.01"
                 required
                 value={pesoBrutoTotal}
-                onChange={(e) => setPesoBrutoTotal(e.target.value)}
+                onChange={(e) => {
+                  setPesoEditadoManual(true);
+                  setPesoBrutoTotal(e.target.value);
+                }}
                 className="w-full p-2.5 bg-white border border-slate-300 rounded-xl font-mono font-bold"
               />
             </div>
@@ -327,58 +396,78 @@ export default function ModalGreSuelta({
               </button>
             </div>
 
-            <div className="space-y-2">
+            <div className="space-y-2.5">
               {items.map((it, idx) => (
-                <div key={idx} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center bg-slate-50 p-2 rounded-xl border border-slate-200">
-                  <div className="sm:col-span-4">
-                    <SelectorProductoBuscador
-                      productos={productos}
-                      value={it.id_producto}
-                      esVarios={Boolean(it.es_varios || !it.id_producto)}
-                      onSelectProducto={(prod, esVar) => handleProductoPick(idx, prod, esVar)}
-                      placeholder="Buscar producto o SKU..."
-                    />
+                <div key={idx} className="bg-slate-50 p-3 rounded-xl border border-slate-200 space-y-2">
+                  {/* Fila 1: Nombre completo / Buscador + Descripción del bien */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Producto (buscar o Productos varios):</label>
+                      <SelectorProductoBuscador
+                        productos={productos}
+                        value={it.id_producto}
+                        esVarios={Boolean(it.es_varios || !it.id_producto)}
+                        onSelectProducto={(prod, esVar) => handleProductoPick(idx, prod, esVar)}
+                        placeholder="Buscar producto o SKU..."
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Nombre / Descripción en Guía *:</label>
+                      <input
+                        type="text"
+                        required
+                        placeholder="Descripción del bien *"
+                        value={it.descripcion}
+                        onChange={(e) => handleItemChange(idx, { descripcion: e.target.value })}
+                        className="w-full p-2 bg-white border border-slate-300 rounded-lg text-xs font-medium"
+                      />
+                    </div>
                   </div>
-                  <input
-                    type="text"
-                    required
-                    placeholder="Descripción del bien *"
-                    value={it.descripcion}
-                    onChange={(e) => handleItemChange(idx, { descripcion: e.target.value })}
-                    className="sm:col-span-3 p-2 bg-white border border-slate-300 rounded-lg text-xs"
-                  />
-                  <select
-                    value={it.codigo_unidad_sunat}
-                    onChange={(e) => handleItemChange(idx, { codigo_unidad_sunat: e.target.value })}
-                    className="sm:col-span-2 p-2 bg-white border border-slate-300 rounded-lg text-xs"
-                  >
-                    <option value="KGM">KGM (Kg)</option>
-                    <option value="NIU">NIU (Und)</option>
-                    <option value="BX">BX (Cajas)</option>
-                    <option value="BG">BG (Bolsas)</option>
-                    <option value="TNE">TNE (Ton)</option>
-                  </select>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0.01"
-                    required
-                    placeholder="Cant."
-                    value={it.cantidad}
-                    onChange={(e) => handleItemChange(idx, { cantidad: e.target.value })}
-                    className="sm:col-span-2 p-2 bg-white border border-slate-300 rounded-lg text-xs font-mono font-bold text-right"
-                  />
-                  <div className="sm:col-span-1 flex justify-end">
-                    {items.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={() => setItems((prev) => prev.filter((_, i) => i !== idx))}
-                        className="p-1.5 text-slate-400 hover:text-red-600 cursor-pointer"
-                        title="Quitar ítem"
+                  {/* Fila 2: Unidad | Cantidad | Quitar */}
+                  <div className="grid grid-cols-12 gap-2 items-center">
+                    <div className="col-span-5 sm:col-span-5">
+                      <label className="block text-[10px] text-slate-400 mb-0.5">Unidad:</label>
+                      <select
+                        value={it.codigo_unidad_sunat}
+                        onChange={(e) => handleItemChange(idx, { codigo_unidad_sunat: e.target.value })}
+                        className="w-full p-2 bg-white border border-slate-300 rounded-lg text-xs font-bold"
                       >
-                        <Trash2 size={15} />
-                      </button>
-                    )}
+                        <option value="KGM">KGM (Kg)</option>
+                        <option value="NIU">NIU (Und)</option>
+                        <option value="BX">BX (Cajas)</option>
+                        <option value="BG">BG (Bolsas)</option>
+                        <option value="TNE">TNE (Ton)</option>
+                      </select>
+                    </div>
+                    <div className="col-span-5 sm:col-span-6">
+                      <label className="block text-[10px] text-slate-400 mb-0.5">Cantidad:</label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0.01"
+                        required
+                        placeholder="Cant."
+                        value={it.cantidad}
+                        onChange={(e) => handleItemChange(idx, { cantidad: e.target.value })}
+                        className="w-full p-2 bg-white border border-slate-300 rounded-lg text-xs font-mono font-bold text-right"
+                      />
+                    </div>
+                    <div className="col-span-2 sm:col-span-1 flex justify-end pt-4">
+                      {items.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next = items.filter((_, i) => i !== idx);
+                            setItems(next);
+                            recalcularPesoSugerido(next);
+                          }}
+                          className="p-1.5 text-slate-400 hover:text-red-600 cursor-pointer"
+                          title="Quitar ítem"
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
               ))}
@@ -431,26 +520,46 @@ export default function ModalGreSuelta({
             )}
           </div>
 
-          <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
+          <div className="flex flex-wrap justify-between items-center gap-2 pt-3 border-t border-slate-200">
             <button
               type="button"
               disabled={enviando}
-              onClick={onClose}
-              className="px-4 py-2.5 text-slate-600 hover:bg-slate-100 rounded-xl font-bold cursor-pointer"
+              onClick={handleAbrirPreview}
+              className="px-4 py-2.5 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 rounded-xl font-bold flex items-center gap-1.5 cursor-pointer"
             >
-              Cancelar
+              <Eye size={15} />
+              <span>Vista previa GRE</span>
             </button>
-            <button
-              type="submit"
-              disabled={enviando}
-              className="px-5 py-2.5 bg-sky-600 hover:bg-sky-700 text-white rounded-xl font-bold shadow-md flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
-            >
-              {enviando ? <Loader2 size={15} className="animate-spin" /> : <Truck size={15} />}
-              <span>{enviando ? 'Enviando GRE...' : 'Emitir Guía de Remisión'}</span>
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={enviando}
+                onClick={onClose}
+                className="px-4 py-2.5 text-slate-600 hover:bg-slate-100 rounded-xl font-bold cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={enviando}
+                className="px-5 py-2.5 bg-sky-600 hover:bg-sky-700 text-white rounded-xl font-bold shadow-md flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+              >
+                {enviando ? <Loader2 size={15} className="animate-spin" /> : <Truck size={15} />}
+                <span>{enviando ? 'Enviando GRE...' : 'Emitir Guía de Remisión'}</span>
+              </button>
+            </div>
           </div>
         </form>
       </div>
+
+      {previewDraft && (
+        <GrePdfModal
+          guia={previewDraft}
+          emisor={configSunat || {}}
+          esBorrador
+          onClose={() => setPreviewDraft(null)}
+        />
+      )}
     </div>
   );
 }

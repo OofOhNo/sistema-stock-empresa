@@ -1,8 +1,8 @@
 import { useMemo, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
-import { Download, Printer, Receipt, X } from 'lucide-react';
+import { Download, FileDown, Printer, Receipt, Truck, X } from 'lucide-react';
 import { construirMatrizQr } from '../../utils/qrSunat';
-import { construirModeloComprobanteA4, imprimirComprobanteA4 } from '../../utils/comprobanteA4Html';
+import { construirModeloComprobanteA4, descargarComprobantePdf, imprimirComprobanteA4 } from '../../utils/comprobanteA4Html';
 import { imprimirBoletaEnIframe } from '../../utils/boletaTicketHtml';
 import { descargarArchivoSunat } from '../../utils/sunatDownload';
 
@@ -41,24 +41,37 @@ export default function ModalComprobanteA4({
   onClose
 }) {
   const [imprimiendo, setImprimiendo] = useState(false);
+  const [descargandoPdf, setDescargandoPdf] = useState(false);
   const iframeA4Ref = useRef(null);
   const iframeTicketRef = useRef(null);
 
   if (!modalPdf?.comprobante) return null;
 
-  const { comprobante, items = [] } = modalPdf;
+  const { comprobante, items = [], esBorrador = false, onVerOtraVista = null, labelOtraVista = '' } = modalPdf;
   const emisor = modalPdf.emisor || configSunat || {};
-  const m = construirModeloComprobanteA4(comprobante, emisor, items);
+  const m = construirModeloComprobanteA4(comprobante, emisor, items, { esBorrador });
   const esDemo = !infoModo.esReal;
 
   const handleImprimirA4 = async () => {
     setImprimiendo(true);
     try {
-      await imprimirComprobanteA4(comprobante, emisor, items, iframeA4Ref);
+      await imprimirComprobanteA4(comprobante, emisor, items, iframeA4Ref, { esBorrador });
     } catch (err) {
       toast.error(err.message || 'No se pudo preparar la impresión A4.');
     } finally {
       setImprimiendo(false);
+    }
+  };
+
+  const handleDescargarPdf = async () => {
+    setDescargandoPdf(true);
+    try {
+      const archivo = await descargarComprobantePdf(comprobante, emisor, items, { esBorrador });
+      toast.success(`PDF descargado: ${archivo}`);
+    } catch (err) {
+      toast.error(err.message || 'No se pudo generar el PDF.');
+    } finally {
+      setDescargandoPdf(false);
     }
   };
 
@@ -86,7 +99,7 @@ export default function ModalComprobanteA4({
   return (
     <div
       id="modal-comprobante-a4-backdrop"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 overflow-y-auto"
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 overflow-y-auto"
       onClick={onClose}
     >
       <div
@@ -95,47 +108,77 @@ export default function ModalComprobanteA4({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="no-print p-4 bg-slate-900 text-white flex flex-wrap items-center justify-between gap-2 shrink-0">
-          <span className="text-sm font-bold">
-            {m.tipoLabel} · {m.numeroCompleto}
-          </span>
+          <div className="flex items-center gap-2 flex-wrap">
+            <span className="text-sm font-bold">
+              {m.tipoLabel} · {m.numeroCompleto}
+            </span>
+            {esBorrador && (
+              <span className="px-2 py-0.5 rounded-full bg-amber-400 text-slate-950 text-[10px] font-extrabold uppercase tracking-wide">
+                Vista Previa (Sin emitir)
+              </span>
+            )}
+          </div>
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() =>
-                descargarArchivoSunat(
-                  comprobante.enlace_xml || `/api/facturacion/${comprobante.id_comprobante}/xml`,
-                  `${comprobante.serie}-${comprobante.correlativo}.xml`
-                ).catch(() => toast.error('No se pudo descargar el XML.'))
-              }
-              className="px-3 py-1.5 bg-slate-700 hover:bg-slate-600 text-white rounded-xl text-xs font-bold flex items-center gap-1 cursor-pointer"
-            >
-              <Download size={13} />
-              <span>XML</span>
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                descargarArchivoSunat(
-                  comprobante.enlace_cdr || `/api/facturacion/${comprobante.id_comprobante}/cdr`,
-                  `R-${comprobante.serie}-${comprobante.correlativo}.xml`
-                ).catch(() => toast.error('No se pudo descargar el CDR.'))
-              }
-              className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold flex items-center gap-1 cursor-pointer"
-            >
-              <Download size={13} />
-              <span>CDR</span>
-            </button>
-            {m.tipo === '03' && (
+            {onVerOtraVista && (
               <button
                 type="button"
-                disabled={imprimiendo}
-                onClick={handleImprimirTicket}
-                className="px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-slate-950 rounded-xl text-xs font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                onClick={onVerOtraVista}
+                className="px-3 py-1.5 bg-sky-600 hover:bg-sky-500 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
               >
-                <Receipt size={13} />
-                <span>Ticket 80mm</span>
+                <Truck size={13} />
+                <span>{labelOtraVista || 'Ver Guía (GRE)'}</span>
               </button>
             )}
+            {!esBorrador && (
+              <>
+                <button
+                  type="button"
+                  onClick={() =>
+                    descargarArchivoSunat(
+                      comprobante.enlace_xml || `/api/facturacion/${comprobante.id_comprobante}/xml`,
+                      `${comprobante.serie}-${comprobante.correlativo}.xml`
+                    ).catch(() => toast.error('No se pudo descargar el XML.'))
+                  }
+                  className="px-3 py-1.5 bg-slate-700 hover:bg-slate-600 text-white rounded-xl text-xs font-bold flex items-center gap-1 cursor-pointer"
+                >
+                  <Download size={13} />
+                  <span>XML</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    descargarArchivoSunat(
+                      comprobante.enlace_cdr || `/api/facturacion/${comprobante.id_comprobante}/cdr`,
+                      `R-${comprobante.serie}-${comprobante.correlativo}.xml`
+                    ).catch(() => toast.error('No se pudo descargar el CDR.'))
+                  }
+                  className="px-3 py-1.5 bg-emerald-700 hover:bg-emerald-600 text-white rounded-xl text-xs font-bold flex items-center gap-1 cursor-pointer"
+                >
+                  <Download size={13} />
+                  <span>CDR</span>
+                </button>
+                {m.tipo === '03' && (
+                  <button
+                    type="button"
+                    disabled={imprimiendo}
+                    onClick={handleImprimirTicket}
+                    className="px-3 py-1.5 bg-amber-500 hover:bg-amber-600 text-slate-950 rounded-xl text-xs font-bold flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                  >
+                    <Receipt size={13} />
+                    <span>Ticket 80mm</span>
+                  </button>
+                )}
+              </>
+            )}
+            <button
+              type="button"
+              disabled={descargandoPdf}
+              onClick={handleDescargarPdf}
+              className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              <FileDown size={14} />
+              <span>{descargandoPdf ? 'Generando PDF...' : 'Descargar PDF'}</span>
+            </button>
             <button
               type="button"
               disabled={imprimiendo}
@@ -156,6 +199,11 @@ export default function ModalComprobanteA4({
         </div>
 
         <div id="modal-comprobante-a4-body" className="p-6 sm:p-8 overflow-y-auto space-y-5 bg-white text-xs text-slate-900">
+          {esBorrador && (
+            <div className="px-4 py-2.5 rounded-xl border-2 border-amber-400 bg-amber-50 text-amber-900 text-center font-extrabold text-xs tracking-wide">
+              VISTA PREVIA BORRADOR — DOCUMENTO AÚN NO EMITIDO NI ENVIADO A SUNAT
+            </div>
+          )}
           {/* Cabecera Emisor y Recuadro RUC */}
           <div className="flex flex-col sm:flex-row justify-between items-stretch gap-4 border-b-2 border-slate-900 pb-4">
             <div className="flex items-center gap-4">
@@ -178,7 +226,7 @@ export default function ModalComprobanteA4({
               <div className="px-3 py-1.5 font-extrabold bg-slate-900 text-white uppercase tracking-wide text-[11px]">
                 {m.tipoLabel}
               </div>
-              <div className="px-3 py-1.5 font-mono text-base font-black bg-slate-50">
+              <div className="px-3 py-1.5 font-mono text-base font-black bg-slate-50 whitespace-nowrap">
                 {m.numeroCompleto}
               </div>
             </div>
@@ -262,7 +310,7 @@ export default function ModalComprobanteA4({
                   </div>
                 )}
                 <div>
-                  <strong>Canal / Estado SUNAT:</strong> {infoModo.etiqueta} · {m.estadoSunat}
+                  <strong>Canal / Estado SUNAT:</strong> {esBorrador ? 'BORRADOR (VISTA PREVIA)' : `${infoModo.etiqueta} · ${m.estadoSunat}`}
                 </div>
                 {m.mensajeCdr && (
                   <div className="text-emerald-800 font-semibold">

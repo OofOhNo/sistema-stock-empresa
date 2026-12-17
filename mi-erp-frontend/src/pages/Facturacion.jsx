@@ -7,7 +7,7 @@ import {
   X, Printer, Eye, Loader2, Settings, Download, CheckCircle2,
   Trash2, Layers, Tag, CreditCard, ChevronRight,
   ShieldAlert, Lock, Unlock, ShoppingBag, Zap, Banknote, Minus,
-  Truck, Bot, AlertTriangle, Wifi, WifiOff, FileMinus2, PenLine
+  Truck, Bot, AlertTriangle, Wifi, WifiOff, FileMinus2, PenLine, FileDown
 } from 'lucide-react';
 import SeccionGreFactura from '../components/facturacion/SeccionGreFactura';
 import SelectorDecreceStock from '../components/facturacion/SelectorDecreceStock';
@@ -21,7 +21,7 @@ import ModalAnularComprobanteNC from '../components/facturacion/ModalAnularCompr
 import SelectorProductoBuscador from '../components/facturacion/SelectorProductoBuscador';
 import FiltroFechasBarra from '../components/facturacion/FiltroFechasBarra';
 import PaginacionLista from '../components/facturacion/PaginacionLista';
-import { escaparHtml } from '../utils/htmlPrint';
+import { descargarNotaPedidoPdf, imprimirNotaPedido } from '../utils/notaPedidoHtml';
 import { esProductoVariosCatalogo, obtenerInfoUnidad } from '../utils/unidades';
 import { calcularRangoPresetLima, extraerFechaLimaYmd, coincideConRangoFechaLima } from '../utils/fechasLima';
 import { exportarTablaExcel, fechaHoraLocalTexto } from '../utils/excelExport';
@@ -111,6 +111,7 @@ export default function Facturacion({ usuario }) {
   const [medioPagoSunat, setMedioPagoSunat] = useState('008');
   const [aplicaDetraccion, setAplicaDetraccion] = useState(false);
   const [pesoTotalFactura, setPesoTotalFactura] = useState('');
+  const [pedidoPesoEditado, setPedidoPesoEditado] = useState(false);
   const [itemsEditables, setItemsEditables] = useState([]);
   const [pedidoDecreceStock, setPedidoDecreceStock] = useState(false);
   const [pedidoEmitirGre, setPedidoEmitirGre] = useState(true);
@@ -139,6 +140,7 @@ export default function Facturacion({ usuario }) {
   const [manualAplicaDetraccion, setManualAplicaDetraccion] = useState(false);
   const [manualCodigoDetraccion, setManualCodigoDetraccion] = useState('014');
   const [manualPesoTotal, setManualPesoTotal] = useState('');
+  const [manualPesoEditado, setManualPesoEditado] = useState(false);
   const [manualDecreceStock, setManualDecreceStock] = useState(false);
   const [manualEmitirGre, setManualEmitirGre] = useState(true);
   const [manualItems, setManualItems] = useState([
@@ -222,6 +224,7 @@ export default function Facturacion({ usuario }) {
   const [greFormPedido, setGreFormPedido] = useState(() => crearEstadoGreInicial());
   const [greFormManual, setGreFormManual] = useState(() => crearEstadoGreInicial());
   const [guiaPreview, setGuiaPreview] = useState(null);
+  const [borradorPreview, setBorradorPreview] = useState(null);
   const [modalGreSuelta, setModalGreSuelta] = useState(false);
   const [procesandoGreId, setProcesandoGreId] = useState(null);
   const [consultandoEstadoId, setConsultandoEstadoId] = useState(null);
@@ -240,14 +243,7 @@ export default function Facturacion({ usuario }) {
     const esRuc = ped.tipo_documento_cliente === '6' && /^(10|15|16|17|20)\d{9}$/.test(doc);
     setTipoComprobante(esRuc ? '01' : '03');
 
-    // Req 10: Si ya está listo para despacho, pre-llenar peso registrado; si no, vacío
-    if (ped.estado_pedido === 'LISTO_DESPACHO' && ped.peso_total) {
-      setPesoTotalFactura(String(ped.peso_total));
-    } else {
-      setPesoTotalFactura('');
-    }
-
-    // Cargar ítems editables (Req 9)
+    // Req 10: Si ya está listo para despacho, pre-llenar peso registrado; si no, calcular automáticamente
     const itemsRaw = Array.isArray(ped.items) && ped.items.length > 0
       ? ped.items
       : [
@@ -263,6 +259,15 @@ export default function Facturacion({ usuario }) {
             subtotal: parseFloat(ped.monto_total || 0)
           }
         ];
+
+    setPedidoPesoEditado(false);
+    if (ped.estado_pedido === 'LISTO_DESPACHO' && ped.peso_total) {
+      setPesoTotalFactura(String(ped.peso_total));
+    } else {
+      setPesoTotalFactura(calcularPesoTotalSugerido(itemsRaw));
+    }
+
+    // Cargar ítems editables (Req 9)
     setItemsEditables(itemsRaw.map(it => {
       const cant = Number(it.cantidad) || 1;
       const precio = parseFloat(it.precio_unitario || 0);
@@ -417,6 +422,7 @@ export default function Facturacion({ usuario }) {
       if (e.key === 'Escape') {
         setModalPdf(null);
         setGuiaPreview(null);
+        setBorradorPreview(null);
         setModalEmitir(false);
         setModalManual(false);
         setModalNotaPedido(false);
@@ -451,6 +457,9 @@ export default function Facturacion({ usuario }) {
       copia[idx].subtotal = Number((cant * pu).toFixed(2));
     }
     setItemsEditables(copia);
+    if (!pedidoPesoEditado && (pedidoSeleccionado?.estado_pedido !== 'LISTO_DESPACHO' || !pedidoSeleccionado?.peso_total)) {
+      setPesoTotalFactura(calcularPesoTotalSugerido(copia));
+    }
   };
 
   // Total recalculado de los ítems editables
@@ -676,6 +685,28 @@ export default function Facturacion({ usuario }) {
     await ejecutarEmisionPedido();
   };
 
+  function calcularPesoTotalSugerido(listaItems = []) {
+    if (!Array.isArray(listaItems)) return '';
+    const suma = listaItems.reduce((acc, it) => {
+      const pesoExplicit = parseFloat(it.peso);
+      if (Number.isFinite(pesoExplicit) && pesoExplicit > 0) {
+        return acc + pesoExplicit;
+      }
+      const cod = String(it.codigo_unidad_sunat || it.codigo_unidad || '').toUpperCase();
+      const unidadNom = String(it.unidad_medida || '').toLowerCase();
+      const cant = parseFloat(it.cantidad) || 0;
+      if (!(cant > 0)) return acc;
+      if (cod === 'KGM' || unidadNom.includes('kilo') || (!cod && !obtenerInfoUnidad(it).esEntero)) {
+        return acc + cant;
+      }
+      if (cod === 'TNE') {
+        return acc + cant * 1000;
+      }
+      return acc;
+    }, 0);
+    return suma > 0 ? String(+suma.toFixed(2)) : '';
+  }
+
   const NOMBRES_UNIDAD_SUNAT = {
     KGM: 'Kilogramo',
     NIU: 'Unidad',
@@ -727,10 +758,12 @@ export default function Facturacion({ usuario }) {
     setManualMedioPago('008');
     setManualAplicaDetraccion(false);
     setManualCodigoDetraccion('014');
-    setManualPesoTotal('');
+    const itemsIniciales = [crearItemManualBase(productos[0] || null)];
+    setManualPesoEditado(false);
     setManualDecreceStock(false);
     setManualEmitirGre(true);
-    setManualItems([crearItemManualBase(productos[0] || null)]);
+    setManualItems(itemsIniciales);
+    setManualPesoTotal(calcularPesoTotalSugerido(itemsIniciales));
     setGreFormManual(crearEstadoGreInicial(catalogosGre, ''));
     setModalManual(true);
   };
@@ -777,11 +810,16 @@ export default function Facturacion({ usuario }) {
     }
   };
 
+  const sincronizarPesoManualSiAplica = (nextItems) => {
+    if (!manualPesoEditado) {
+      setManualPesoTotal(calcularPesoTotalSugerido(nextItems));
+    }
+  };
+
   const agregarFilaManual = () => {
-    setManualItems([
-      ...manualItems,
-      crearItemManualBase(productos[0] || null)
-    ]);
+    const next = [...manualItems, crearItemManualBase(productos[0] || null)];
+    setManualItems(next);
+    sincronizarPesoManualSiAplica(next);
   };
 
   const seleccionarProductoManual = (idx, p, esVariosMode = false) => {
@@ -822,6 +860,7 @@ export default function Facturacion({ usuario }) {
       };
     }
     setManualItems(copia);
+    sincronizarPesoManualSiAplica(copia);
   };
 
   const actualizarFilaManual = (idx, campo, valor) => {
@@ -841,11 +880,16 @@ export default function Facturacion({ usuario }) {
       copia[idx].subtotal = Number((c * pu).toFixed(2));
     }
     setManualItems(copia);
+    if (campo === 'cantidad' || campo === 'peso' || campo === 'codigo_unidad_sunat') {
+      sincronizarPesoManualSiAplica(copia);
+    }
   };
 
   const eliminarFilaManual = (idx) => {
     if (manualItems.length <= 1) return toast.error('Debe incluir al menos un producto.');
-    setManualItems(manualItems.filter((_, i) => i !== idx));
+    const next = manualItems.filter((_, i) => i !== idx);
+    setManualItems(next);
+    sincronizarPesoManualSiAplica(next);
   };
 
   const totalManualCalculado = useMemo(() => {
@@ -1102,101 +1146,215 @@ export default function Facturacion({ usuario }) {
     }
   };
 
-  // Imprimir Nota de Pedido idéntica a la imagen del usuario
-  const imprimirNotaPedidoActual = () => {
+  const construirBorradorGre = ({
+    greForm,
+    destTipoDoc,
+    destNumDoc,
+    destRazon,
+    direccionLlegadaFallback,
+    pesoBruto,
+    bienes,
+    facturaRefSerie
+  }) => {
+    const partidaSel = (catalogosGre?.puntos_partida || []).find(
+      (p) => String(p.id_punto_partida) === String(greForm?.id_punto_partida)
+    ) || catalogosGre?.puntos_partida?.[0] || {};
+    return {
+      serie: configSunat?.serie_gre_remitente || 'T001',
+      correlativo: 0,
+      tipo_gre: 'REMITENTE',
+      fecha_emision: new Date().toISOString(),
+      fecha_inicio_traslado_iso: greForm?.fecha_inicio_traslado || '',
+      motivo_traslado: greForm?.motivo_traslado || 'Venta',
+      destinatario_tipo_doc: destTipoDoc || '6',
+      destinatario_num_doc: destNumDoc || '-',
+      destinatario_razon_social: destRazon || 'DESTINATARIO',
+      punto_partida_ubigeo: partidaSel.ubigeo || greForm?.punto_partida_ubigeo || '',
+      punto_partida_direccion: partidaSel.direccion || greForm?.punto_partida_direccion || '',
+      punto_llegada_ubigeo: greForm?.punto_llegada_ubigeo || '',
+      punto_llegada_direccion: greForm?.punto_llegada_direccion || direccionLlegadaFallback || '-',
+      modalidad_traslado: greForm?.modalidad_traslado || 'Privado',
+      vehiculo_placa: greForm?.vehiculo_placa || '',
+      conductor_nombres: greForm?.conductor_nombres || '',
+      conductor_num_doc: greForm?.conductor_num_doc || '',
+      conductor_licencia: greForm?.conductor_licencia || '',
+      transportista_ruc: greForm?.transportista_ruc || '',
+      transportista_razon_social: greForm?.transportista_razon_social || '',
+      transportista_nro_mtc: greForm?.transportista_nro_mtc || '',
+      peso_bruto_total: Number(pesoBruto || 0),
+      unidad_peso_bruto: 'KGM',
+      numero_de_bultos: Number(greForm?.numero_de_bultos || 1),
+      observaciones: greForm?.observaciones || '',
+      factura_serie: facturaRefSerie || null,
+      factura_correlativo: facturaRefSerie ? 0 : null,
+      bienes_json: (Array.isArray(bienes) ? bienes : []).map((it, idx) => ({
+        orden: idx + 1,
+        bien_normalizado: Boolean(greForm?.bien_normalizado),
+        codigo_bien: it.sku || `ITEM-${idx + 1}`,
+        codigo_sunat: greForm?.codigo_sunat || '',
+        descripcion: it.descripcion || 'Producto',
+        unidad_medida: it.unidad_medida || 'Kilogramo',
+        codigo_unidad_sunat: it.codigo_unidad_sunat || 'KGM',
+        cantidad: Number(it.peso || it.cantidad || 1)
+      }))
+    };
+  };
+
+  const abrirVistaPreviaPedido = (vistaInicial = 'COMPROBANTE') => {
+    if (!pedidoSeleccionado) return;
+    const total = Number(totalItemsCalculado || pedidoSeleccionado.monto_total || 0);
+    const gravada = Number((total / 1.18).toFixed(2));
+    const igv = Number((total - gravada).toFixed(2));
+    const sedeActiva = ubicaciones.find((u) => String(u.id_ubicacion) === String(pedidoSeleccionado.id_ubicacion)) || null;
+    const cliObj = clientes.find((c) => String(c.id_cliente) === String(pedidoSeleccionado.id_cliente)) || null;
+    const tipoDocCli = pedidoSeleccionado.tipo_documento_cliente
+      || cliObj?.tipo_documento
+      || (String(pedidoSeleccionado.ruc_cliente || '').length === 11 ? '6' : '1');
+    const numDocCli = pedidoSeleccionado.ruc_cliente || pedidoSeleccionado.documento_cliente || cliObj?.numero_documento || '-';
+    const nombreCli = esPagoDividido && pagosDivididos.length > 0
+      ? `${pedidoSeleccionado.cliente} (Dividido)`
+      : (pedidoSeleccionado.cliente || 'CLIENTE GENERAL');
+    const aplicaDetr = tipoComprobante === '01' && aplicaDetraccion;
+
+    const comprobante = {
+      tipo_comprobante: tipoComprobante,
+      serie: tipoComprobante === '01' ? 'F001' : 'B001',
+      correlativo: 0,
+      fecha_emision: new Date().toISOString(),
+      nombre_ubicacion: sedeActiva?.nombre || pedidoSeleccionado.sede || 'Principal',
+      nombre_cliente: nombreCli,
+      cliente_tipo_doc: tipoDocCli,
+      cliente_documento: numDocCli,
+      cliente_direccion: pedidoSeleccionado.direccion_cliente || cliObj?.direccion || '-',
+      forma_pago: formaPago,
+      dias_credito: formaPago === 'CREDITO' ? diasCredito : 0,
+      cantidad_cuotas: formaPago === 'CREDITO' ? cantidadCuotas : 1,
+      peso_total: pesoTotalFactura ? Number(pesoTotalFactura) : null,
+      aplica_detraccion: aplicaDetr,
+      porcentaje_detraccion: aplicaDetr ? 4 : 0,
+      monto_detraccion: aplicaDetr ? Number((total * 0.04).toFixed(2)) : 0,
+      monto_gravada: gravada,
+      monto_igv: igv,
+      monto_total: total,
+      estado_sunat: 'BORRADOR'
+    };
+
+    const llevaGre = (tipoComprobante === '01' || (esPagoDividido && pagosDivididos.some((p) => p.tipo_comprobante === '01')))
+      && pedidoEmitirGre;
+    const pesoGre = Number(pesoTotalFactura || calcularPesoTotalSugerido(itemsEditables) || 1);
+    const guia = llevaGre
+      ? construirBorradorGre({
+          greForm: greFormPedido,
+          destTipoDoc: tipoDocCli,
+          destNumDoc: numDocCli,
+          destRazon: nombreCli,
+          direccionLlegadaFallback: pedidoSeleccionado.direccion_cliente || cliObj?.direccion || '-',
+          pesoBruto: pesoGre,
+          bienes: itemsEditables,
+          facturaRefSerie: 'F001'
+        })
+      : null;
+
+    setBorradorPreview({
+      vista: vistaInicial === 'GRE' && guia ? 'GRE' : 'COMPROBANTE',
+      comprobante,
+      items: itemsEditables,
+      guia
+    });
+  };
+
+  const abrirVistaPreviaManual = (vistaInicial = 'COMPROBANTE') => {
+    const total = Number(totalManualCalculado || 0);
+    const gravada = Number((total / 1.18).toFixed(2));
+    const igv = Number((total - gravada).toFixed(2));
+    const sedeActiva = ubicaciones.find((u) => String(u.id_ubicacion) === String(manualUbicacionId)) || null;
+    const esDirecto = manualClienteModo === 'DIRECTO';
+    const cliObj = !esDirecto && manualClienteId !== 'CLIENTES_VARIOS'
+      ? clientes.find((c) => String(c.id_cliente) === String(manualClienteId)) || null
+      : null;
+
+    const docDirecto = manualRucDoc.trim();
+    const tipoDocCli = esDirecto
+      ? (manualTipoComp === '01' ? '6' : (/^\d{8}$/.test(docDirecto) ? '1' : '6'))
+      : (cliObj?.tipo_documento || '0');
+    const numDocCli = esDirecto
+      ? (docDirecto || '-')
+      : (cliObj?.numero_documento || '00000000');
+    const nombreCli = esDirecto
+      ? (manualRucNombre.trim() || 'CLIENTE DIRECTO')
+      : (cliObj?.razon_social_o_nombre || cliObj?.nombre_comercial || 'CLIENTES VARIOS');
+    const dirCli = esDirecto
+      ? (manualRucDireccion.trim() || '-')
+      : (cliObj?.direccion || 'Venta en Mostrador');
+
+    const porcDetrMap = { '014': 4, '027': 4, '037': 12, '022': 12 };
+    const aplicaDetr = manualTipoComp === '01' && manualAplicaDetraccion;
+    const porcDetr = aplicaDetr ? (porcDetrMap[manualCodigoDetraccion] || 4) : 0;
+
+    const comprobante = {
+      tipo_comprobante: manualTipoComp,
+      serie: manualTipoComp === '01' ? 'F001' : 'B001',
+      correlativo: 0,
+      fecha_emision: new Date().toISOString(),
+      nombre_ubicacion: sedeActiva?.nombre || 'Principal',
+      nombre_cliente: nombreCli,
+      cliente_tipo_doc: tipoDocCli,
+      cliente_documento: numDocCli,
+      cliente_direccion: dirCli,
+      forma_pago: manualFormaPago,
+      dias_credito: manualFormaPago === 'CREDITO' ? manualDiasCredito : 0,
+      cantidad_cuotas: manualFormaPago === 'CREDITO' ? manualCuotas : 1,
+      peso_total: manualPesoTotal ? Number(manualPesoTotal) : null,
+      aplica_detraccion: aplicaDetr,
+      porcentaje_detraccion: porcDetr,
+      monto_detraccion: aplicaDetr ? Number(((total * porcDetr) / 100).toFixed(2)) : 0,
+      monto_gravada: gravada,
+      monto_igv: igv,
+      monto_total: total,
+      estado_sunat: 'BORRADOR'
+    };
+
+    const llevaGre = manualTipoComp === '01' && manualEmitirGre;
+    const pesoGre = Number(manualPesoTotal || calcularPesoTotalSugerido(manualItems) || 1);
+    const guia = llevaGre
+      ? construirBorradorGre({
+          greForm: greFormManual,
+          destTipoDoc: tipoDocCli,
+          destNumDoc: numDocCli,
+          destRazon: nombreCli,
+          direccionLlegadaFallback: dirCli,
+          pesoBruto: pesoGre,
+          bienes: manualItems,
+          facturaRefSerie: 'F001'
+        })
+      : null;
+
+    setBorradorPreview({
+      vista: vistaInicial === 'GRE' && guia ? 'GRE' : 'COMPROBANTE',
+      comprobante,
+      items: manualItems,
+      guia
+    });
+  };
+
+  // Imprimir o descargar PDF Nota de Pedido
+  const imprimirNotaPedidoActual = async () => {
     if (!modalVerNota?.nota) return;
-    const n = modalVerNota.nota;
-    const items = modalVerNota.items || [];
-    const numeroNotaMostrar = n.numero_nota || n.numero_correlativo || n.id_nota_pedido;
-    const fechaTexto = formatearFechaTextoEspanol(n.fecha_emision || n.creado_en);
-    const total = parseFloat(n.monto_total || 0).toFixed(2);
+    try {
+      await imprimirNotaPedido(modalVerNota.nota, modalVerNota.items || []);
+    } catch (err) {
+      toast.error(err.message || 'No se pudo imprimir la Nota de Pedido.');
+    }
+  };
 
-    const filasHtml = items.map(it => {
-      const importeItem = Number(
-        it.total ?? it.subtotal ?? ((Number(it.peso) > 0 ? Number(it.peso) : Number(it.cantidad || 1)) * Number(it.precio_unitario || 0))
-      );
-      return `
-      <tr>
-        <td style="padding:10px 14px;border:1.5px solid #000;font-weight:600;font-size:13px;">${escaparHtml(it.descripcion)}</td>
-        <td style="padding:10px 14px;border:1.5px solid #000;text-align:center;font-weight:600;font-size:13px;">${it.peso ? Number(it.peso).toFixed(2) : '-'}</td>
-        <td style="padding:10px 14px;border:1.5px solid #000;text-align:right;font-weight:600;font-size:13px;">${Number(it.precio_unitario || 0).toFixed(2)}</td>
-        <td style="padding:10px 14px;border:1.5px solid #000;text-align:right;font-weight:bold;font-size:13px;">${importeItem.toFixed(2)}</td>
-      </tr>
-    `;
-    }).join('');
-
-    const ventana = window.open('', '_blank', 'width=850,height=900');
-    if (!ventana) return window.print();
-
-    const baseUrl = window.location.origin;
-    ventana.document.write(`
-      <!DOCTYPE html>
-      <html lang="es">
-      <head>
-        <meta charset="UTF-8" />
-        <title>Nota de Pedido - ${escaparHtml(numeroNotaMostrar)}</title>
-        <style>
-          @font-face {
-            font-family: 'Berg Regular';
-            src: url('${baseUrl}/fonts/Berg_Regular_400.ttf') format('truetype');
-            font-weight: 400;
-            font-style: normal;
-          }
-          body { font-family: Arial, Helvetica, sans-serif; color: #000; margin: 30px; font-size: 13px; }
-          .logo-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 25px; gap: 16px; }
-          .titulo-empresa { font-family: 'Berg Regular', Arial, Helvetica, sans-serif; font-size: 30px; font-weight: 400; letter-spacing: 1px; color: #000; text-align: center; flex: 1; }
-          .datos-cliente { font-size: 14px; line-height: 1.8; margin-bottom: 20px; }
-          .datos-cliente strong { font-size: 14px; }
-          table { width: 100%; border-collapse: collapse; margin-top: 15px; border: 1.5px solid #000; }
-          th { border: 1.5px solid #000; padding: 10px 14px; font-size: 13px; font-weight: 900; text-transform: uppercase; }
-          .total-row td { border: 1.5px solid #000; padding: 12px 14px; font-weight: 900; font-size: 14px; }
-          @media print {
-            body { margin: 15mm; }
-          }
-        </style>
-      </head>
-      <body>
-        <div class="logo-header">
-          <div style="width: 150px;">
-            <img src="${baseUrl}/brand/logo-color-claro.png" alt="PROCESOS CÁRNICOS S.A.C." style="height: 82px; width: auto; object-fit: contain;" />
-          </div>
-          <div class="titulo-empresa">
-            PROCESOS CÁRNICOS S.A.C.
-          </div>
-          <div style="width: 150px; text-align: right; font-size: 11px; font-weight: bold; color: #555;">
-            ${escaparHtml(n.numero_nota || n.numero_correlativo || '')}
-          </div>
-        </div>
-
-        <div class="datos-cliente">
-          <div><strong>Cliente:</strong> ${escaparHtml(n.cliente_nombre)}</div>
-          <div style="margin-top: 6px;"><strong>Fecha de venta:</strong> ${escaparHtml(fechaTexto)}</div>
-        </div>
-
-        <table>
-          <thead>
-            <tr>
-              <th style="text-align:center;width:45%;">DESCRIPCIÓN</th>
-              <th style="text-align:center;width:18%;">PESO</th>
-              <th style="text-align:center;width:18%;">PRECIO</th>
-              <th style="text-align:center;width:19%;">TOTAL</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${filasHtml}
-            <tr class="total-row">
-              <td colspan="3" style="text-align:center;font-weight:900;letter-spacing:1px;">TOTAL</td>
-              <td style="text-align:right;font-weight:900;">${escaparHtml(total)}</td>
-            </tr>
-          </tbody>
-        </table>
-
-        ${n.observaciones ? `<div style="margin-top:20px;font-size:11px;color:#555;"><strong>Obs:</strong> ${escaparHtml(n.observaciones)}</div>` : ''}
-        <script>window.onload = async function() { try { await document.fonts.ready; } catch(e) {} window.print(); };</script>
-      </body>
-      </html>
-    `);
-    ventana.document.close();
+  const descargarNotaPedidoActual = async () => {
+    if (!modalVerNota?.nota) return;
+    try {
+      const archivo = await descargarNotaPedidoPdf(modalVerNota.nota, modalVerNota.items || []);
+      toast.success(`PDF descargado: ${archivo}`);
+    } catch (err) {
+      toast.error(err.message || 'No se pudo generar el PDF de la Nota de Pedido.');
+    }
   };
 
   // Helper de nombre de tipo comprobante
@@ -3514,43 +3672,45 @@ export default function Facturacion({ usuario }) {
                   <span className="text-[11px] text-slate-500">Puedes corregir precios o pesos antes de emitir</span>
                 </div>
 
-                <div className="space-y-2">
+                <div className="space-y-2.5">
                   {itemsEditables.map((it, idx) => (
-                    <div key={idx} className="bg-white p-3 rounded-xl border border-slate-200 grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center text-xs">
-                      <div className="sm:col-span-5 min-w-0">
-                        <div className="font-semibold text-slate-800 truncate">{it.descripcion}</div>
-                        <div className="text-[11px] font-bold text-indigo-600 mt-0.5">
+                    <div key={idx} className="bg-white p-3 rounded-xl border border-slate-200 space-y-2 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-slate-100">
+                        <div className="font-bold text-slate-800 break-words leading-snug">{it.descripcion}</div>
+                        <span className="text-[11px] font-bold text-indigo-600 shrink-0">
                           Cant: {Number(it.cantidad || 0)} {it.simbolo_unidad || it.unidad_medida || 'UND'} ({it.codigo_unidad_sunat || 'NIU'})
-                        </div>
-                      </div>
-                      <div className="sm:col-span-2">
-                        <label className="block text-[10px] text-slate-500 mb-0.5">Peso (kg):</label>
-                        <input
-                          type="number"
-                          step="any"
-                          min="0"
-                          value={it.peso}
-                          onChange={(e) => actualizarItemEditable(idx, 'peso', e.target.value)}
-                          placeholder="Ej: 11.60"
-                          className="w-full p-1.5 border border-slate-300 rounded-lg text-xs font-mono font-bold"
-                        />
-                      </div>
-                      <div className="sm:col-span-2">
-                        <label className="block text-[10px] text-slate-500 mb-0.5">Precio (S/):</label>
-                        <input
-                          type="number"
-                          step="any"
-                          min="0"
-                          value={it.precio_unitario}
-                          onChange={(e) => actualizarItemEditable(idx, 'precio_unitario', e.target.value)}
-                          className="w-full p-1.5 border border-slate-300 rounded-lg text-xs font-mono font-bold"
-                        />
-                      </div>
-                      <div className="sm:col-span-3 text-right">
-                        <span className="text-[10px] text-slate-500 block">Subtotal:</span>
-                        <span className="font-mono font-bold text-indigo-700">
-                          S/ {parseFloat(it.subtotal || 0).toFixed(2)}
                         </span>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center">
+                        <div className="sm:col-span-4">
+                          <label className="block text-[10px] text-slate-500 mb-0.5">Peso (kg):</label>
+                          <input
+                            type="number"
+                            step="any"
+                            min="0"
+                            value={it.peso}
+                            onChange={(e) => actualizarItemEditable(idx, 'peso', e.target.value)}
+                            placeholder="Ej: 11.60"
+                            className="w-full p-1.5 border border-slate-300 rounded-lg text-xs font-mono font-bold"
+                          />
+                        </div>
+                        <div className="sm:col-span-4">
+                          <label className="block text-[10px] text-slate-500 mb-0.5">Precio (S/):</label>
+                          <input
+                            type="number"
+                            step="any"
+                            min="0"
+                            value={it.precio_unitario}
+                            onChange={(e) => actualizarItemEditable(idx, 'precio_unitario', e.target.value)}
+                            className="w-full p-1.5 border border-slate-300 rounded-lg text-xs font-mono font-bold"
+                          />
+                        </div>
+                        <div className="sm:col-span-4 text-right">
+                          <span className="text-[10px] text-slate-500 block">Subtotal:</span>
+                          <span className="font-mono font-bold text-sm text-indigo-700">
+                            S/ {parseFloat(it.subtotal || 0).toFixed(2)}
+                          </span>
+                        </div>
                       </div>
                     </div>
                   ))}
@@ -3561,17 +3721,32 @@ export default function Facturacion({ usuario }) {
                   <div className="text-xs">
                     <span className="font-bold text-slate-700">Peso Total en Balanza (kg): </span>
                     <span className="text-slate-500">
-                      {pedidoSeleccionado.estado_pedido === 'LISTO_DESPACHO'
-                        ? '(Pre-cargado desde balanza de despacho)'
-                        : '(Ingresar manualmente si el pedido aún no está listo)'}
+                      {pedidoSeleccionado.estado_pedido === 'LISTO_DESPACHO' && pedidoSeleccionado.peso_total
+                        ? '(Pre-cargado desde balanza de despacho, editable)'
+                        : '(Calculado automáticamente desde ítems, editable)'}
                     </span>
+                    {pedidoPesoEditado && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPedidoPesoEditado(false);
+                          setPesoTotalFactura(calcularPesoTotalSugerido(itemsEditables));
+                        }}
+                        className="ml-2 text-[11px] font-bold text-indigo-600 hover:underline cursor-pointer"
+                      >
+                        Auto
+                      </button>
+                    )}
                   </div>
                   <input
                     type="number"
                     step="any"
                     min="0"
                     value={pesoTotalFactura}
-                    onChange={(e) => setPesoTotalFactura(e.target.value)}
+                    onChange={(e) => {
+                      setPedidoPesoEditado(true);
+                      setPesoTotalFactura(e.target.value);
+                    }}
                     placeholder="Ej: 11.60 kg"
                     className="w-36 p-1.5 bg-white border border-amber-300 rounded-lg font-mono font-bold text-xs text-amber-950 focus:ring-2 focus:ring-amber-500"
                   />
@@ -3855,23 +4030,36 @@ export default function Facturacion({ usuario }) {
                 </div>
               )}
 
-              <div className="flex justify-end space-x-3 pt-3 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setModalEmitir(false)}
-                  disabled={procesando}
-                  className="px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 rounded-xl cursor-pointer"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={procesando}
-                  className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-md transition-all flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
-                >
-                  {procesando && <Loader2 size={14} className="animate-spin" />}
-                  <span>{procesando ? 'Enviando a SUNAT...' : 'Emitir Comprobante Oficial'}</span>
-                </button>
+              <div className="flex flex-wrap justify-between items-center gap-2 pt-3 border-t border-slate-100">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={procesando}
+                    onClick={() => abrirVistaPreviaPedido('COMPROBANTE')}
+                    className="px-4 py-2 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Eye size={14} />
+                    <span>{tipoComprobante === '01' && pedidoEmitirGre ? 'Vista previa Factura / GRE' : 'Vista previa'}</span>
+                  </button>
+                </div>
+                <div className="flex items-center space-x-3">
+                  <button
+                    type="button"
+                    onClick={() => setModalEmitir(false)}
+                    disabled={procesando}
+                    className="px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 rounded-xl cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={procesando}
+                    className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-md transition-all flex items-center gap-1.5 disabled:opacity-50 cursor-pointer"
+                  >
+                    {procesando && <Loader2 size={14} className="animate-spin" />}
+                    <span>{procesando ? 'Enviando a SUNAT...' : 'Emitir Comprobante Oficial'}</span>
+                  </button>
+                </div>
               </div>
             </form>
           </div>
@@ -4105,16 +4293,35 @@ export default function Facturacion({ usuario }) {
                 </div>
 
                 <div>
-                  <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
-                    Peso Total en Balanza (kg)
-                  </label>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider">
+                      Peso Total en Balanza (kg)
+                    </label>
+                    {manualPesoEditado ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setManualPesoEditado(false);
+                          setManualPesoTotal(calcularPesoTotalSugerido(manualItems));
+                        }}
+                        className="text-[11px] font-bold text-indigo-600 hover:underline cursor-pointer"
+                      >
+                        Auto-calcular
+                      </button>
+                    ) : (
+                      <span className="text-[10px] font-semibold text-emerald-700">Auto (editable)</span>
+                    )}
+                  </div>
                   <input
                     type="number"
                     step="any"
                     min="0"
                     value={manualPesoTotal}
-                    onChange={(e) => setManualPesoTotal(e.target.value)}
-                    placeholder="Ej: 11.60"
+                    onChange={(e) => {
+                      setManualPesoEditado(true);
+                      setManualPesoTotal(e.target.value);
+                    }}
+                    placeholder="Se calcula automático o escribe el peso..."
                     className="w-full p-2.5 bg-white border border-slate-300 rounded-xl text-xs font-mono font-bold"
                   />
                 </div>
@@ -4238,10 +4445,11 @@ export default function Facturacion({ usuario }) {
                   const infoUnidadManual = obtenerInfoUnidad(prodManual || it);
                   const usaDescripcionLibre = Boolean(it.es_varios) || !it.id_producto || esProductoVariosCatalogo(prodManual) || productos.length === 0;
                   return (
-                  <div key={idx} className="bg-white p-3 rounded-xl border border-slate-200 grid grid-cols-1 sm:grid-cols-12 gap-2 items-start text-xs">
-                    <div className="sm:col-span-4 space-y-1.5">
-                      <label className="block text-[10px] text-slate-400 mb-0.5">
-                        {usaDescripcionLibre ? 'Buscador / Productos varios *:' : 'Producto (buscar):'}
+                  <div key={idx} className="bg-white p-3.5 rounded-xl border border-slate-200 space-y-2.5 text-xs">
+                    {/* Fila 1: Nombre producto a lo ancho completo */}
+                    <div className="space-y-1.5">
+                      <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                        {usaDescripcionLibre ? 'Nombre producto (Buscador / Productos varios *)' : 'Nombre producto'}
                       </label>
                       {productos.length > 0 && (
                         <SelectorProductoBuscador
@@ -4253,20 +4461,20 @@ export default function Facturacion({ usuario }) {
                         />
                       )}
                       {usaDescripcionLibre && (
-                        <div className="flex gap-1.5">
+                        <div className="flex flex-col sm:flex-row gap-2">
                           <input
                             type="text"
                             required
                             value={it.descripcion || ''}
                             onChange={(e) => actualizarFilaManual(idx, 'descripcion', e.target.value)}
                             placeholder="Escribe el nombre del producto a vender *"
-                            className="w-full p-1.5 border border-indigo-300 bg-indigo-50/30 rounded-lg text-xs font-medium focus:outline-hidden focus:ring-2 focus:ring-indigo-500"
+                            className="w-full p-2 border border-indigo-300 bg-indigo-50/30 rounded-lg text-xs font-semibold focus:outline-hidden focus:ring-2 focus:ring-indigo-500"
                           />
                           <select
                             value={it.codigo_unidad_sunat || 'KGM'}
                             onChange={(e) => actualizarFilaManual(idx, 'codigo_unidad_sunat', e.target.value)}
                             title="Unidad SUNAT del ítem"
-                            className="p-1.5 border border-slate-300 rounded-lg text-[11px] font-bold bg-white shrink-0"
+                            className="p-2 border border-slate-300 rounded-lg text-xs font-bold bg-white shrink-0"
                           >
                             <option value="KGM">kg (KGM)</option>
                             <option value="NIU">und (NIU)</option>
@@ -4281,54 +4489,59 @@ export default function Facturacion({ usuario }) {
                         </div>
                       )}
                     </div>
-                    <div className="sm:col-span-2">
-                      <label className="block text-[10px] text-slate-400 mb-0.5">Cant ({infoUnidadManual.simbolo}):</label>
-                      <input
-                        type="number"
-                        min={infoUnidadManual.esEntero ? '1' : '0'}
-                        step={infoUnidadManual.esEntero ? '1' : 'any'}
-                        value={it.cantidad}
-                        onChange={(e) => actualizarFilaManual(idx, 'cantidad', e.target.value)}
-                        className="w-full p-1.5 border border-slate-300 rounded-lg font-mono text-xs"
-                      />
-                    </div>
-                    <div className="sm:col-span-2">
-                      <label className="block text-[10px] text-slate-400 mb-0.5">Peso (kg):</label>
-                      <input
-                        type="number"
-                        step="any"
-                        min="0"
-                        value={it.peso}
-                        onChange={(e) => actualizarFilaManual(idx, 'peso', e.target.value)}
-                        placeholder="Ej: 11.60"
-                        className="w-full p-1.5 border border-slate-300 rounded-lg font-mono text-xs"
-                      />
-                    </div>
-                    <div className="sm:col-span-2">
-                      <label className="block text-[10px] text-slate-400 mb-0.5">Precio (S/):</label>
-                      <input
-                        type="number"
-                        step="any"
-                        min="0"
-                        value={it.precio_unitario}
-                        onChange={(e) => actualizarFilaManual(idx, 'precio_unitario', e.target.value)}
-                        className="w-full p-1.5 border border-slate-300 rounded-lg font-mono font-bold text-xs"
-                      />
-                    </div>
-                    <div className="sm:col-span-1 text-right">
-                      <span className="text-[10px] text-slate-400 block">Total:</span>
-                      <span className="font-mono font-bold text-indigo-700">
-                        {parseFloat(it.subtotal || 0).toFixed(2)}
-                      </span>
-                    </div>
-                    <div className="sm:col-span-1 text-center pt-4">
-                      <button
-                        type="button"
-                        onClick={() => eliminarFilaManual(idx)}
-                        className="text-slate-400 hover:text-red-600 p-1 cursor-pointer"
-                      >
-                        <Trash2 size={14} />
-                      </button>
+
+                    {/* Fila 2: Cantidad | Peso | Precio | Total (+ Quitar) */}
+                    <div className="grid grid-cols-2 sm:grid-cols-12 gap-2.5 items-end pt-1 border-t border-slate-100">
+                      <div className="sm:col-span-3">
+                        <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Cantidad ({infoUnidadManual.simbolo}):</label>
+                        <input
+                          type="number"
+                          min={infoUnidadManual.esEntero ? '1' : '0'}
+                          step={infoUnidadManual.esEntero ? '1' : 'any'}
+                          value={it.cantidad}
+                          onChange={(e) => actualizarFilaManual(idx, 'cantidad', e.target.value)}
+                          className="w-full p-2 border border-slate-300 rounded-lg font-mono text-xs font-bold"
+                        />
+                      </div>
+                      <div className="sm:col-span-3">
+                        <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Peso (kg):</label>
+                        <input
+                          type="number"
+                          step="any"
+                          min="0"
+                          value={it.peso}
+                          onChange={(e) => actualizarFilaManual(idx, 'peso', e.target.value)}
+                          placeholder="Ej: 11.60"
+                          className="w-full p-2 border border-slate-300 rounded-lg font-mono text-xs font-bold"
+                        />
+                      </div>
+                      <div className="sm:col-span-3">
+                        <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Precio (S/):</label>
+                        <input
+                          type="number"
+                          step="any"
+                          min="0"
+                          value={it.precio_unitario}
+                          onChange={(e) => actualizarFilaManual(idx, 'precio_unitario', e.target.value)}
+                          className="w-full p-2 border border-slate-300 rounded-lg font-mono font-bold text-xs"
+                        />
+                      </div>
+                      <div className="sm:col-span-2 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 text-right">
+                        <span className="text-[10px] font-bold text-slate-500 block">Total:</span>
+                        <span className="font-mono font-black text-indigo-700 text-xs">
+                          S/ {parseFloat(it.subtotal || 0).toFixed(2)}
+                        </span>
+                      </div>
+                      <div className="col-span-2 sm:col-span-1 flex justify-end sm:justify-center pb-1">
+                        <button
+                          type="button"
+                          onClick={() => eliminarFilaManual(idx)}
+                          title="Quitar producto"
+                          className="p-1.5 text-slate-400 hover:text-red-600 rounded-lg hover:bg-red-50 cursor-pointer"
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      </div>
                     </div>
                   </div>
                   );
@@ -4411,27 +4624,38 @@ export default function Facturacion({ usuario }) {
                 </div>
               )}
 
-              <div className="flex justify-end space-x-3 pt-3 border-t border-slate-100">
+              <div className="flex flex-wrap justify-between items-center gap-2 pt-3 border-t border-slate-100">
                 <button
                   type="button"
-                  onClick={() => setModalManual(false)}
                   disabled={procesando}
-                  className="px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 rounded-xl cursor-pointer"
+                  onClick={() => abrirVistaPreviaManual('COMPROBANTE')}
+                  className="px-4 py-2 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
                 >
-                  Cancelar
+                  <Eye size={14} />
+                  <span>{manualTipoComp === '01' && manualEmitirGre ? 'Vista previa Factura / GRE' : 'Vista previa'}</span>
                 </button>
-                <button
-                  type="submit"
-                  disabled={procesando}
-                  className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-md transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                >
-                  {procesando && <Loader2 size={14} className="animate-spin" />}
-                  <span>
-                    {procesando
-                      ? 'Emitiendo...'
-                      : (manualTipoComp === '01' ? 'Emitir Factura Manual' : 'Emitir Boleta Manual')}
-                  </span>
-                </button>
+                <div className="flex items-center space-x-3">
+                  <button
+                    type="button"
+                    onClick={() => setModalManual(false)}
+                    disabled={procesando}
+                    className="px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 rounded-xl cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={procesando}
+                    className="px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-md transition-all flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  >
+                    {procesando && <Loader2 size={14} className="animate-spin" />}
+                    <span>
+                      {procesando
+                        ? 'Emitiendo...'
+                        : (manualTipoComp === '01' ? 'Emitir Factura Manual' : 'Emitir Boleta Manual')}
+                    </span>
+                  </button>
+                </div>
               </div>
             </form>
           </div>
@@ -4510,9 +4734,12 @@ export default function Facturacion({ usuario }) {
                 </div>
 
                 {formNota.items.map((it, idx) => (
-                  <div key={idx} className="bg-white p-3 rounded-xl border border-slate-200 grid grid-cols-1 sm:grid-cols-12 gap-2 items-center text-xs">
-                    <div className="sm:col-span-5 space-y-1">
-                      <label className="block text-[10px] text-slate-400">Producto (buscar o escribir libre):</label>
+                  <div key={idx} className="bg-white p-3.5 rounded-xl border border-slate-200 space-y-2.5 text-xs">
+                    {/* Fila 1: Nombre producto a lo ancho completo */}
+                    <div className="space-y-1.5">
+                      <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                        Nombre producto (buscar o escribir libre)
+                      </label>
                       {productos.length > 0 && (
                         <SelectorProductoBuscador
                           productos={productos}
@@ -4528,53 +4755,57 @@ export default function Facturacion({ usuario }) {
                         value={it.descripcion}
                         onChange={(e) => actualizarFilaNota(idx, 'descripcion', e.target.value)}
                         placeholder="Ej: Chuleta de cogote"
-                        className="w-full p-1.5 border border-slate-300 rounded-lg text-xs font-semibold"
+                        className="w-full p-2 border border-slate-300 rounded-lg text-xs font-semibold"
                       />
                     </div>
-                    <div className="sm:col-span-2">
-                      <label className="block text-[10px] text-slate-400 mb-0.5">Peso (kg):</label>
-                      <input
-                        type="number"
-                        step="any"
-                        min="0"
-                        value={it.peso}
-                        onChange={(e) => actualizarFilaNota(idx, 'peso', e.target.value)}
-                        placeholder="11.60"
-                        className="w-full p-1.5 border border-slate-300 rounded-lg font-mono text-xs font-bold text-center"
-                      />
-                    </div>
-                    <div className="sm:col-span-2">
-                      <label className="block text-[10px] text-slate-400 mb-0.5">Precio:</label>
-                      <input
-                        type="number"
-                        step="any"
-                        min="0"
-                        value={it.precio_unitario}
-                        onChange={(e) => actualizarFilaNota(idx, 'precio_unitario', e.target.value)}
-                        placeholder="15.00"
-                        className="w-full p-1.5 border border-slate-300 rounded-lg font-mono text-xs font-bold text-center"
-                      />
-                    </div>
-                    <div className="sm:col-span-2">
-                      <label className="block text-[10px] text-slate-400 mb-0.5">Total:</label>
-                      <input
-                        type="number"
-                        step="any"
-                        min="0"
-                        value={it.total}
-                        onChange={(e) => actualizarFilaNota(idx, 'total', e.target.value)}
-                        placeholder="174.00"
-                        className="w-full p-1.5 border border-slate-300 rounded-lg font-mono font-bold text-xs text-right"
-                      />
-                    </div>
-                    <div className="sm:col-span-1 text-center">
-                      <button
-                        type="button"
-                        onClick={() => eliminarFilaNota(idx)}
-                        className="text-slate-400 hover:text-red-600 p-1 cursor-pointer"
-                      >
-                        <Trash2 size={14} />
-                      </button>
+                    {/* Fila 2: Peso | Precio | Total | Quitar */}
+                    <div className="grid grid-cols-2 sm:grid-cols-12 gap-2.5 items-end pt-1 border-t border-slate-100">
+                      <div className="sm:col-span-4">
+                        <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Peso (kg):</label>
+                        <input
+                          type="number"
+                          step="any"
+                          min="0"
+                          value={it.peso}
+                          onChange={(e) => actualizarFilaNota(idx, 'peso', e.target.value)}
+                          placeholder="11.60"
+                          className="w-full p-2 border border-slate-300 rounded-lg font-mono text-xs font-bold"
+                        />
+                      </div>
+                      <div className="sm:col-span-4">
+                        <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Precio:</label>
+                        <input
+                          type="number"
+                          step="any"
+                          min="0"
+                          value={it.precio_unitario}
+                          onChange={(e) => actualizarFilaNota(idx, 'precio_unitario', e.target.value)}
+                          placeholder="15.00"
+                          className="w-full p-2 border border-slate-300 rounded-lg font-mono text-xs font-bold"
+                        />
+                      </div>
+                      <div className="sm:col-span-3">
+                        <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Total:</label>
+                        <input
+                          type="number"
+                          step="any"
+                          min="0"
+                          value={it.total}
+                          onChange={(e) => actualizarFilaNota(idx, 'total', e.target.value)}
+                          placeholder="174.00"
+                          className="w-full p-2 border border-slate-300 rounded-lg font-mono font-bold text-xs text-right"
+                        />
+                      </div>
+                      <div className="col-span-2 sm:col-span-1 flex justify-end sm:justify-center pb-1">
+                        <button
+                          type="button"
+                          onClick={() => eliminarFilaNota(idx)}
+                          title="Quitar fila"
+                          className="p-1.5 text-slate-400 hover:text-red-600 rounded-lg hover:bg-red-50 cursor-pointer"
+                        >
+                          <Trash2 size={15} />
+                        </button>
+                      </div>
                     </div>
                   </div>
                 ))}
@@ -4652,7 +4883,15 @@ export default function Facturacion({ usuario }) {
               <span className="text-xs font-bold font-mono">
                 {modalVerNota.nota?.numero_nota || modalVerNota.nota?.numero_correlativo || 'Nota de Pedido'}
               </span>
-              <div className="flex items-center space-x-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={descargarNotaPedidoActual}
+                  className="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <FileDown size={14} />
+                  <span>Descargar PDF</span>
+                </button>
                 <button
                   type="button"
                   onClick={imprimirNotaPedidoActual}
@@ -5185,6 +5424,34 @@ export default function Facturacion({ usuario }) {
           guia={guiaPreview}
           emisor={configSunat || {}}
           onClose={() => setGuiaPreview(null)}
+        />
+      )}
+
+      {borradorPreview?.vista === 'COMPROBANTE' && borradorPreview?.comprobante && (
+        <ModalComprobanteA4
+          modalPdf={{
+            comprobante: borradorPreview.comprobante,
+            emisor: configSunat || {},
+            items: borradorPreview.items || [],
+            esBorrador: true,
+            onVerOtraVista: borradorPreview.guia
+              ? () => setBorradorPreview((prev) => (prev ? { ...prev, vista: 'GRE' } : null))
+              : null,
+            labelOtraVista: 'Ver Borrador Guía (GRE)'
+          }}
+          configSunat={configSunat || {}}
+          infoModo={{ etiqueta: 'VISTA PREVIA BORRADOR', esReal: false }}
+          onClose={() => setBorradorPreview(null)}
+        />
+      )}
+
+      {borradorPreview?.vista === 'GRE' && borradorPreview?.guia && (
+        <GrePdfModal
+          guia={borradorPreview.guia}
+          emisor={configSunat || {}}
+          esBorrador
+          onVerComprobanteBorrador={() => setBorradorPreview((prev) => (prev ? { ...prev, vista: 'COMPROBANTE' } : null))}
+          onClose={() => setBorradorPreview(null)}
         />
       )}
 

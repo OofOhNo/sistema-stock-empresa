@@ -96,7 +96,7 @@ export default function SelectorProductoBuscador({
               }
             }}
             placeholder={placeholder}
-            className={`w-full pl-7 pr-12 py-1.5 rounded-lg border text-xs font-medium outline-none transition-colors ${
+            className={`w-full pl-7 pr-13 py-1.5 rounded-lg border text-xs font-semibold outline-none transition-colors ${
               esVarios && !abierto
                 ? 'bg-indigo-50/70 border-indigo-300 text-indigo-900 font-bold'
                 : 'bg-white border-slate-300 text-slate-800 focus:ring-2 focus:ring-indigo-500'
@@ -147,7 +147,7 @@ export default function SelectorProductoBuscador({
       </div>
 
       {abierto && !disabled && (
-        <div className="absolute left-0 right-0 mt-1 bg-white border border-slate-200 rounded-xl shadow-xl z-50 max-h-64 overflow-y-auto divide-y divide-slate-100">
+        <div className="absolute left-0 min-w-full sm:min-w-[380px] max-w-[92vw] mt-1 bg-white border border-slate-200 rounded-xl shadow-xl z-50 max-h-72 overflow-y-auto divide-y divide-slate-100">
           {mostrarOpcionVarios && (
             <button
               type="button"
@@ -185,17 +185,17 @@ export default function SelectorProductoBuscador({
                     e.preventDefault();
                     elegirCatalogo(pr);
                   }}
-                  className={`w-full px-3 py-2 text-left hover:bg-slate-50 flex items-center justify-between gap-2 cursor-pointer ${
+                  className={`w-full px-3.5 py-2.5 text-left hover:bg-slate-50 flex items-center justify-between gap-3 cursor-pointer ${
                     seleccionado ? 'bg-indigo-50/50' : ''
                   }`}
                 >
-                  <div className="min-w-0">
-                    <div className="text-xs font-bold text-slate-800 truncate">{pr.nombre}</div>
-                    <div className="text-[10px] text-slate-400 font-mono">
+                  <div className="min-w-0 flex-1">
+                    <div className="text-xs font-bold text-slate-800 break-words leading-snug">{pr.nombre}</div>
+                    <div className="text-[10px] text-slate-400 font-mono mt-0.5">
                       {pr.sku ? `${pr.sku} · ` : ''}Unidad: {info.simbolo}
                     </div>
                   </div>
-                  <span className="text-xs font-mono font-bold text-indigo-700 shrink-0">
+                  <span className="text-xs font-mono font-bold text-indigo-700 shrink-0 pr-1">
                     S/ {parseFloat(pr.precio_venta || 0).toFixed(2)}
                   </span>
                 </button>

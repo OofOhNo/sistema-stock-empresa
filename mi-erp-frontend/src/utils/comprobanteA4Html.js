@@ -1,5 +1,6 @@
 import { generarSvgQrString } from './qrSunat';
-import { escaparHtml, imprimirHtmlEnIframe } from './htmlPrint';
+import { descargarHtmlComoPdf, escaparHtml, imprimirHtmlEnIframe } from './htmlPrint';
+import { obtenerNombrePdfComprobante } from './nombreArchivoPdf';
 
 const NOMBRES_TIPO = {
   '01': 'Factura Electrónica',
@@ -37,10 +38,12 @@ function formatearFechaHoraLimaTexto(comprobante) {
 /**
  * Normaliza los campos fiscales del comprobante para vista previa A4 e impresión.
  */
-export function construirModeloComprobanteA4(comprobante = {}, emisor = {}, items = []) {
+export function construirModeloComprobanteA4(comprobante = {}, emisor = {}, items = [], { esBorrador = false } = {}) {
   const tipo = String(comprobante.tipo_comprobante || '01');
   const tipoLabel = NOMBRES_TIPO[tipo] || `Comprobante (${tipo})`;
-  const numeroCompleto = `${comprobante.serie || 'F001'}-${String(comprobante.correlativo || 0).padStart(8, '0')}`;
+  const numeroCompleto = esBorrador
+    ? `${comprobante.serie || (tipo === '03' ? 'B001' : tipo === '07' ? 'FC01' : 'F001')}-BORRADOR`
+    : `${comprobante.serie || 'F001'}-${String(comprobante.correlativo || 0).padStart(8, '0')}`;
   const rucEmisor = emisor?.ruc_emisor || '20608725394';
   const razonSocialEmisor = emisor?.razon_social || 'PROCESOS CARNICOS SOCIEDAD ANONIMA CERRADA';
   const nombreComercialEmisor = emisor?.nombre_comercial || 'PROCESOS CÁRNICOS S.A.C.';
@@ -134,10 +137,11 @@ export function construirModeloComprobanteA4(comprobante = {}, emisor = {}, item
  * Construye un documento HTML A4 completo y sin recortes de modal para Facturas,
  * Boletas de Venta y Notas de Crédito electrónicas.
  */
-export function construirHtmlComprobanteA4(comprobante, emisor = {}, items = []) {
-  const m = construirModeloComprobanteA4(comprobante, emisor, items);
+export function construirHtmlComprobanteA4(comprobante, emisor = {}, items = [], { esBorrador = false } = {}) {
+  const m = construirModeloComprobanteA4(comprobante, emisor, items, { esBorrador });
   const qrSvg = generarSvgQrString(m.qrContenido, 108);
   const baseUrl = window.location.origin;
+  const nombreArchivo = obtenerNombrePdfComprobante(comprobante, esBorrador);
 
   const filasHtml = m.itemsNormalizados.map((it) => `
     <tr>
@@ -157,7 +161,7 @@ export function construirHtmlComprobanteA4(comprobante, emisor = {}, items = [])
 <html lang="es">
 <head>
   <meta charset="utf-8" />
-  <title>${escaparHtml(m.tipoLabel)} ${escaparHtml(m.numeroCompleto)}</title>
+  <title>${escaparHtml(nombreArchivo)}</title>
   <style>
     @font-face {
       font-family: 'Berg Regular';
@@ -269,6 +273,19 @@ export function construirHtmlComprobanteA4(comprobante, emisor = {}, items = [])
       font-weight: 900;
       color: #0f172a;
       background: #f8fafc;
+      white-space: nowrap;
+    }
+    .draft-banner {
+      background: #fef3c7;
+      border: 1.5px solid #d97706;
+      color: #92400e;
+      font-weight: 800;
+      font-size: 10.5px;
+      text-align: center;
+      padding: 6px 10px;
+      border-radius: 6px;
+      margin-bottom: 10px;
+      letter-spacing: 0.4px;
     }
     .info-box {
       border: 1px solid #cbd5e1;
@@ -376,6 +393,7 @@ export function construirHtmlComprobanteA4(comprobante, emisor = {}, items = [])
     <tbody>
       <tr>
         <td>
+          ${esBorrador ? '<div class="draft-banner">VISTA PREVIA BORRADOR — COMPROBANTE SIN EMITIR NI ENVIAR A SUNAT</div>' : ''}
           <div class="header">
             <div class="emisor">
               <img src="${baseUrl}/brand/logo-color-claro.png" alt="${escaparHtml(m.nombreComercialEmisor)}" />
@@ -428,7 +446,7 @@ export function construirHtmlComprobanteA4(comprobante, emisor = {}, items = [])
               <div class="notes-text">
                 ${m.montoEnLetras ? `<div class="letras-line">${escaparHtml(m.montoEnLetras)}</div>` : ''}
                 ${m.codigoHash ? `<div><strong>Resumen Hash:</strong> <span class="mono">${escaparHtml(m.codigoHash)}</span></div>` : ''}
-                <div><strong>Estado SUNAT:</strong> ${escaparHtml(m.estadoSunat)}${esDemo ? ' (Modo Demo Sandbox)' : ''}</div>
+                <div><strong>Estado SUNAT:</strong> ${esBorrador ? 'BORRADOR (VISTA PREVIA)' : `${escaparHtml(m.estadoSunat)}${esDemo ? ' (Modo Demo Sandbox)' : ''}`}</div>
                 ${m.mensajeCdr ? `<div><strong>Constancia (CDR):</strong> ${escaparHtml(m.mensajeCdr)}</div>` : ''}
               </div>
             </div>
@@ -456,7 +474,18 @@ export function construirHtmlComprobanteA4(comprobante, emisor = {}, items = [])
 /**
  * Envía el comprobante A4 limpio a la impresora mediante un iframe oculto.
  */
-export async function imprimirComprobanteA4(comprobante, emisor = {}, items = [], iframeRef = null) {
-  const html = construirHtmlComprobanteA4(comprobante, emisor, items);
-  await imprimirHtmlEnIframe(html, iframeRef);
+export async function imprimirComprobanteA4(comprobante, emisor = {}, items = [], iframeRef = null, { esBorrador = false } = {}) {
+  const html = construirHtmlComprobanteA4(comprobante, emisor, items, { esBorrador });
+  const nombreArchivo = obtenerNombrePdfComprobante(comprobante, esBorrador);
+  await imprimirHtmlEnIframe(html, iframeRef, nombreArchivo);
+  return nombreArchivo;
+}
+
+/**
+ * Genera y descarga directamente un PDF A4 del comprobante con su nomenclatura oficial.
+ */
+export async function descargarComprobantePdf(comprobante, emisor = {}, items = [], { esBorrador = false } = {}) {
+  const html = construirHtmlComprobanteA4(comprobante, emisor, items, { esBorrador });
+  const nombreArchivo = obtenerNombrePdfComprobante(comprobante, esBorrador);
+  return descargarHtmlComoPdf(html, nombreArchivo);
 }

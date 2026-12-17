@@ -21,12 +21,13 @@ import {
   ChevronDown,
   ChevronUp,
   Eye,
+  FileDown,
   FileMinus2
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../../api';
 import { imprimirBoletaEnIframe } from '../../utils/boletaTicketHtml';
-import { imprimirComprobanteA4 } from '../../utils/comprobanteA4Html';
+import { descargarComprobantePdf, imprimirComprobanteA4 } from '../../utils/comprobanteA4Html';
 import {
   obtenerHoyLimaYmd,
   calcularRangoPresetLima
@@ -704,6 +705,19 @@ export default function PanelBoletasAutomaticas({
       toast.success(`Boleta ${item.serie}-${String(item.correlativo).padStart(8, '0')} lista en A4.`);
     } catch (err) {
       toast.error(err.message || 'No se pudo abrir el formato A4 para imprimir.');
+    } finally {
+      setImprimiendoId(null);
+    }
+  };
+
+  const descargarPdfBoletaCola = async (item) => {
+    setImprimiendoId(`pdf-${item.id_cola}`);
+    try {
+      const datos = construirDatosBoletaA4(item);
+      const archivo = await descargarComprobantePdf(datos.comprobante, datos.emisor, datos.items);
+      toast.success(`PDF descargado: ${archivo}`);
+    } catch (err) {
+      toast.error(err.message || 'No se pudo descargar el PDF de la boleta.');
     } finally {
       setImprimiendoId(null);
     }
@@ -1678,6 +1692,17 @@ export default function PanelBoletasAutomaticas({
                           >
                             <Eye size={13} />
                             <span>Ver A4</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => descargarPdfBoletaCola(item)}
+                            disabled={imprimiendoId === `pdf-${item.id_cola}`}
+                            className="min-h-[34px] px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200 text-xs font-bold inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                            title="Descargar boleta en PDF"
+                          >
+                            <FileDown size={13} />
+                            <span>PDF</span>
                           </button>
 
                           <button
