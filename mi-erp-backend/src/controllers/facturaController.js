@@ -30,7 +30,7 @@ const {
     crearGreInterna,
     consultarGreEnNubefact,
     reenviarGreEnNubefact,
-    consultarPuntosLlegadaPorRuc,
+    consultarPuntosLlegadaDetallado,
     consultarDatosRucSunat
 } = require('../utils/greService');
 
@@ -103,6 +103,7 @@ async function obtenerConfigEmisor(clientOrPool = pool) {
         nubefact_token: process.env.NUBEFACT_TOKEN || 'DEMO_TOKEN_NUBEFACT_2026_ACTIVO',
         apisperu_url: process.env.APISPERU_URL || DEFAULT_APISPERU_URL,
         apisperu_token: process.env.APISPERU_TOKEN || '',
+        apisnet_token: process.env.APISNET_TOKEN || '',
         serie_gre_remitente: 'T001',
         serie_gre_transportista: 'V001',
         igv_porcentaje: 18.00,
@@ -372,12 +373,14 @@ const facturaController = {
 
             const tokenRaw = String(configEmisor?.nubefact_token || '');
             const apisperuTokenRaw = String(configEmisor?.apisperu_token || '');
+            const apisnetTokenRaw = String(configEmisor?.apisnet_token || process.env.APISNET_TOKEN || '');
             const configuracionSegura = esAdminCentral
                 ? {
                     ...configEmisor,
                     apisperu_url: configEmisor?.apisperu_url || DEFAULT_APISPERU_URL,
                     nubefact_token_configurado: Boolean(tokenRaw),
-                    apisperu_token_configurado: Boolean(apisperuTokenRaw)
+                    apisperu_token_configurado: Boolean(apisperuTokenRaw),
+                    apisnet_token_configurado: Boolean(apisnetTokenRaw)
                 }
                 : {
                     ...configEmisor,
@@ -389,6 +392,8 @@ const facturaController = {
                     apisperu_token: '',
                     apisperu_token_enmascarado: apisperuTokenRaw ? '•••••••• (Solo Admin Central)' : '',
                     apisperu_token_configurado: Boolean(apisperuTokenRaw),
+                    apisnet_token: '',
+                    apisnet_token_configurado: Boolean(apisnetTokenRaw),
                     credenciales_restringidas: true
                 };
 
@@ -424,6 +429,7 @@ const facturaController = {
                 nubefact_token,
                 apisperu_url,
                 apisperu_token,
+                apisnet_token,
                 detraccion_cuenta_bn,
                 serie_gre_remitente,
                 serie_gre_transportista,
@@ -466,6 +472,9 @@ const facturaController = {
             const apisperuTokenLimpio = apisperu_token !== undefined
                 ? String(apisperu_token || '').trim()
                 : String(configActual?.apisperu_token || '');
+            const apisnetTokenLimpio = apisnet_token !== undefined
+                ? String(apisnet_token || '').trim()
+                : String(configActual?.apisnet_token || '');
 
             if (modoFinal === 'NUBEFACT_REAL') {
                 if (!rutaLimpia || !/^https?:\/\//i.test(rutaLimpia) || rutaLimpia.includes('demo-integrada-erp')) {
@@ -505,12 +514,12 @@ const facturaController = {
                     id_config, ruc_emisor, razon_social, nombre_comercial,
                     direccion_fiscal, ubigeo, departamento, provincia, distrito,
                     modo_integracion, nubefact_ruta, nubefact_token,
-                    apisperu_url, apisperu_token,
+                    apisperu_url, apisperu_token, apisnet_token,
                     detraccion_cuenta_bn, serie_gre_remitente, serie_gre_transportista,
                     enviar_automaticamente_sunat, enviar_automaticamente_cliente,
                     actualizado_en
                 ) VALUES (
-                    1, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, CURRENT_TIMESTAMP
+                    1, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, CURRENT_TIMESTAMP
                 )
                 ON CONFLICT (id_config) DO UPDATE SET
                     ruc_emisor = EXCLUDED.ruc_emisor,
@@ -526,6 +535,7 @@ const facturaController = {
                     nubefact_token = EXCLUDED.nubefact_token,
                     apisperu_url = EXCLUDED.apisperu_url,
                     apisperu_token = EXCLUDED.apisperu_token,
+                    apisnet_token = EXCLUDED.apisnet_token,
                     detraccion_cuenta_bn = EXCLUDED.detraccion_cuenta_bn,
                     serie_gre_remitente = EXCLUDED.serie_gre_remitente,
                     serie_gre_transportista = EXCLUDED.serie_gre_transportista,
@@ -547,6 +557,7 @@ const facturaController = {
                 tokenLimpio || 'DEMO_TOKEN_NUBEFACT_2026_ACTIVO',
                 apisperuUrlLimpia || DEFAULT_APISPERU_URL,
                 apisperuTokenLimpio,
+                apisnetTokenLimpio,
                 detraccion_cuenta_bn ? String(detraccion_cuenta_bn).trim() : '00-000-000000',
                 serieGreRemFinal,
                 serieGreTranspFinal,
@@ -1350,19 +1361,23 @@ const facturaController = {
                     clienteDatos = resPedCli.rows[0];
                 }
 
-                const resDet = await client.query(`
-                    SELECT 
-                        dp.id_producto, pr.sku, pr.nombre AS descripcion,
-                        COALESCE(pr.unidad_medida, 'Unidad') AS unidad_medida,
-                        COALESCE(um.codigo, 'NIU') AS codigo_unidad_sunat,
-                        COALESCE(pr.tipo_afectacion_igv, '10') AS tipo_afectacion_igv,
-                        dp.cantidad, dp.precio_unitario, dp.subtotal
-                    FROM detalle_pedidos dp
-                    JOIN productos pr ON dp.id_producto = pr.id_producto
-                    LEFT JOIN unidades_medida um ON pr.id_unidad = um.id_unidad
-                    WHERE dp.id_pedido = $1
-                `, [compOriginal.id_pedido]);
-                itemsOriginales = resDet.rows;
+                if (Array.isArray(compOriginal.items_json) && compOriginal.items_json.length > 0) {
+                    itemsOriginales = compOriginal.items_json;
+                } else {
+                    const resDet = await client.query(`
+                        SELECT 
+                            dp.id_producto, pr.sku, pr.nombre AS descripcion,
+                            COALESCE(pr.unidad_medida, 'Unidad') AS unidad_medida,
+                            COALESCE(um.codigo, 'NIU') AS codigo_unidad_sunat,
+                            COALESCE(pr.tipo_afectacion_igv, '10') AS tipo_afectacion_igv,
+                            dp.cantidad, dp.precio_unitario, dp.subtotal
+                        FROM detalle_pedidos dp
+                        JOIN productos pr ON dp.id_producto = pr.id_producto
+                        LEFT JOIN unidades_medida um ON pr.id_unidad = um.id_unidad
+                        WHERE dp.id_pedido = $1
+                    `, [compOriginal.id_pedido]);
+                    itemsOriginales = resDet.rows;
+                }
             } else {
                 if (compOriginal.id_cliente) {
                     const resCliDirecto = await client.query(
@@ -1599,8 +1614,7 @@ const facturaController = {
                     }
                 }
             } else if (
-                compOriginal.origen_facturacion === 'MANUAL'
-                && compOriginal.stock_descontado === true
+                compOriginal.stock_descontado === true
                 && Array.isArray(compOriginal.items_json)
                 && motivoCat09.devuelve_stock
             ) {
@@ -1727,7 +1741,14 @@ const facturaController = {
                     COALESCE(c.cliente_tipo_doc, cl_comp.tipo_documento, cl.tipo_documento, '6') AS tipo_documento_cliente,
                     COALESCE(c.cliente_direccion, cl_comp.direccion, cl.direccion, '') AS direccion_cliente,
                     ref.serie AS ref_serie,
-                    ref.correlativo AS ref_correlativo
+                    ref.correlativo AS ref_correlativo,
+                    nc_anul.id_comprobante AS nc_anulacion_id,
+                    nc_anul.serie AS nc_anulacion_serie,
+                    nc_anul.correlativo AS nc_anulacion_correlativo,
+                    gre_vin.id_gre AS gre_id,
+                    gre_vin.serie AS gre_serie,
+                    gre_vin.correlativo AS gre_correlativo,
+                    gre_vin.estado_sunat AS gre_estado_sunat
                 FROM comprobantes c
                 LEFT JOIN pedidos p ON c.id_pedido = p.id_pedido
                 LEFT JOIN ubicaciones u ON p.id_ubicacion = u.id_ubicacion
@@ -1735,6 +1756,21 @@ const facturaController = {
                 LEFT JOIN clientes cl ON p.id_cliente = cl.id_cliente
                 LEFT JOIN clientes cl_comp ON c.id_cliente = cl_comp.id_cliente
                 LEFT JOIN comprobantes ref ON c.id_comprobante_referencia = ref.id_comprobante
+                LEFT JOIN LATERAL (
+                    SELECT nc.id_comprobante, nc.serie, nc.correlativo
+                    FROM comprobantes nc
+                    WHERE nc.id_comprobante_referencia = c.id_comprobante
+                      AND nc.tipo_comprobante = '07'
+                    ORDER BY nc.id_comprobante DESC
+                    LIMIT 1
+                ) nc_anul ON TRUE
+                LEFT JOIN LATERAL (
+                    SELECT g.id_gre, g.serie, g.correlativo, g.estado_sunat
+                    FROM guias_remision g
+                    WHERE g.id_comprobante = c.id_comprobante
+                    ORDER BY g.id_gre DESC
+                    LIMIT 1
+                ) gre_vin ON TRUE
                 ${whereClause}
                 ORDER BY c.id_comprobante DESC;
             `;
@@ -3181,8 +3217,16 @@ const facturaController = {
     obtenerPuntosLlegadaPorRuc: async (req, res) => {
         try {
             const ruc = String(req.params.ruc || '').trim();
-            const puntos = await consultarPuntosLlegadaPorRuc(pool, ruc);
-            res.json({ exito: true, ruc, puntos });
+            const detalle = await consultarPuntosLlegadaDetallado(pool, ruc);
+            res.json({
+                exito: true,
+                ruc,
+                puntos: detalle.puntos,
+                meta: {
+                    tiene_token_anexos: detalle.tiene_token_anexos,
+                    anexos_sunat_ok: detalle.anexos_sunat_ok
+                }
+            });
         } catch (error) {
             res.status(500).json({ exito: false, mensaje: 'Error al consultar puntos de llegada por RUC.' });
         }
@@ -3190,21 +3234,43 @@ const facturaController = {
 
     guardarPuntoLlegadaRuc: async (req, res) => {
         try {
-            const { ruc, tipo = 'SUCURSAL / ANEXO', ubigeo = '', direccion, codigo_anexo = 'MAN' } = req.body;
+            const { ruc, tipo = 'SUCURSAL / ANEXO', ubigeo = '', direccion, codigo_anexo = '' } = req.body;
             if (!ruc || !direccion || !direccion.trim()) {
                 return res.status(400).json({ exito: false, mensaje: 'RUC y dirección de llegada son obligatorios.' });
             }
+            const rucLimpio = String(ruc).trim();
+            const codigoFinal = String(codigo_anexo || '').trim() || `MAN-${Date.now().toString().slice(-4)}`;
             const { rows } = await pool.query(`
                 INSERT INTO gre_puntos_llegada_cliente (ruc, codigo_anexo, tipo, ubigeo, direccion, origen)
                 VALUES ($1, $2, $3, $4, $5, 'MANUAL')
                 ON CONFLICT (ruc, direccion) DO UPDATE SET
                     ubigeo = COALESCE(NULLIF(EXCLUDED.ubigeo, ''), gre_puntos_llegada_cliente.ubigeo),
-                    tipo = EXCLUDED.tipo
+                    tipo = EXCLUDED.tipo,
+                    activo = TRUE
                 RETURNING *;
-            `, [String(ruc).trim(), String(codigo_anexo).trim(), String(tipo).trim(), String(ubigeo || '').trim(), direccion.trim()]);
+            `, [rucLimpio, codigoFinal.slice(0, 20), String(tipo).trim() || 'SUCURSAL / ANEXO', String(ubigeo || '').trim(), direccion.trim()]);
             res.status(201).json({ exito: true, punto: rows[0] });
         } catch (error) {
             res.status(400).json({ exito: false, mensaje: error.message || 'No se pudo guardar el punto de llegada.' });
+        }
+    },
+
+    eliminarPuntoLlegadaRuc: async (req, res) => {
+        try {
+            const id = parseInt(req.params.id, 10);
+            if (!Number.isFinite(id) || id <= 0) {
+                return res.status(400).json({ exito: false, mensaje: 'ID de ubicación inválido.' });
+            }
+            const resDel = await pool.query(
+                'DELETE FROM gre_puntos_llegada_cliente WHERE id_punto_llegada = $1 RETURNING *',
+                [id]
+            );
+            if (resDel.rows.length === 0) {
+                return res.status(404).json({ exito: false, mensaje: 'Ubicación de llegada no encontrada.' });
+            }
+            return res.json({ exito: true, mensaje: 'Ubicación de llegada eliminada.' });
+        } catch (error) {
+            return res.status(500).json({ exito: false, mensaje: error.message || 'No se pudo eliminar la ubicación de llegada.' });
         }
     },
 
@@ -3316,7 +3382,7 @@ const facturaController = {
             });
 
             if (descontarAhoraGre) {
-                const idUbicacionGre = req.body.id_ubicacion ? parseInt(req.body.id_ubicacion, 10) : (req.usuario?.id_ubicacion || 1);
+                const idUbicacionGre = await resolverUbicacionValida(client, req.body.id_ubicacion, req.usuario?.id_ubicacion);
                 await descontarStockPorItems(client, {
                     items: req.body.bienes || [],
                     idUbicacion: idUbicacionGre,
@@ -3325,10 +3391,11 @@ const facturaController = {
                     liberarReserva: false
                 });
                 const updGreStock = await client.query(
-                    'UPDATE guias_remision SET stock_descontado = TRUE WHERE id_gre = $1 RETURNING stock_descontado',
-                    [greCreada.id_gre]
+                    'UPDATE guias_remision SET stock_descontado = TRUE, id_ubicacion = $2 WHERE id_gre = $1 RETURNING stock_descontado, id_ubicacion',
+                    [greCreada.id_gre, idUbicacionGre]
                 );
                 greCreada.stock_descontado = updGreStock.rows[0]?.stock_descontado ?? true;
+                greCreada.id_ubicacion = updGreStock.rows[0]?.id_ubicacion ?? idUbicacionGre;
             }
 
             await client.query('COMMIT');
@@ -3399,6 +3466,105 @@ const facturaController = {
             });
         } catch (error) {
             res.status(400).json({ exito: false, mensaje: error.message || 'No se pudo reenviar la GRE a NubeFact.' });
+        }
+    },
+
+    eliminarGre: async (req, res) => {
+        const client = await pool.connect();
+        try {
+            await client.query('BEGIN');
+            const id = parseInt(req.params.id, 10);
+            if (!Number.isFinite(id) || id <= 0) {
+                await client.query('ROLLBACK');
+                return res.status(400).json({ exito: false, mensaje: 'ID de Guía de Remisión inválido.' });
+            }
+
+            const resGre = await client.query('SELECT * FROM guias_remision WHERE id_gre = $1 FOR UPDATE', [id]);
+            if (resGre.rows.length === 0) {
+                await client.query('ROLLBACK');
+                return res.status(404).json({ exito: false, mensaje: 'Guía de Remisión no encontrada.' });
+            }
+            const gre = resGre.rows[0];
+
+            let devolvioStock = false;
+            if (!gre.id_comprobante && gre.stock_descontado === true && Array.isArray(gre.bienes_json)) {
+                const idUbicDev = await resolverUbicacionValida(client, gre.id_ubicacion, req.usuario?.id_ubicacion);
+                if (idUbicDev) {
+                    for (const item of gre.bienes_json) {
+                        const cantDev = Number(item?.cantidad) || 0;
+                        if (cantDev <= 0) continue;
+                        let idProdDev = parseInt(item?.id_producto, 10);
+                        if ((!Number.isInteger(idProdDev) || idProdDev <= 0) && item?.codigo_bien) {
+                            const resSku = await client.query(
+                                'SELECT id_producto FROM productos WHERE sku = $1 LIMIT 1',
+                                [String(item.codigo_bien).trim()]
+                            );
+                            if (resSku.rows.length > 0) idProdDev = resSku.rows[0].id_producto;
+                        }
+                        if (Number.isInteger(idProdDev) && idProdDev > 0) {
+                            await client.query(`
+                                UPDATE inventario
+                                SET cantidad_fisica = cantidad_fisica + $1,
+                                    ultima_actualizacion = CURRENT_TIMESTAMP
+                                WHERE id_producto = $2 AND id_ubicacion = $3;
+                            `, [cantDev, idProdDev, idUbicDev]);
+
+                            await client.query(`
+                                INSERT INTO movimientos_kardex (id_producto, id_ubicacion, id_usuario, tipo_movimiento, cantidad, motivo)
+                                VALUES ($1, $2, $3, 'INGRESO', $4, $5);
+                            `, [
+                                idProdDev,
+                                idUbicDev,
+                                req.usuario?.id_usuario || null,
+                                cantDev,
+                                `Devolución de stock por eliminación de GRE ${gre.serie}-${String(gre.correlativo).padStart(8, '0')}`
+                            ]);
+                            devolvioStock = true;
+                        }
+                    }
+                }
+            }
+
+            await registrarAuditoria(
+                client,
+                req.usuario?.id_usuario || null,
+                'ELIMINAR_GRE',
+                'guias_remision',
+                id,
+                {
+                    id_gre: gre.id_gre,
+                    serie: gre.serie,
+                    correlativo: gre.correlativo,
+                    estado_sunat: gre.estado_sunat,
+                    modo_emision: gre.modo_emision,
+                    id_comprobante: gre.id_comprobante,
+                    destinatario_num_doc: gre.destinatario_num_doc,
+                    destinatario_razon_social: gre.destinatario_razon_social
+                },
+                {
+                    eliminado: true,
+                    motivo: String(req.body?.motivo || 'Eliminada desde Facturación').trim(),
+                    devolvio_stock: devolvioStock
+                }
+            );
+
+            await client.query('DELETE FROM guias_remision WHERE id_gre = $1', [id]);
+            await client.query('COMMIT');
+
+            const numGreStr = `${gre.serie}-${String(gre.correlativo).padStart(8, '0')}`;
+            return res.json({
+                exito: true,
+                devolvio_stock: devolvioStock,
+                mensaje: devolvioStock
+                    ? `Guía de Remisión ${numGreStr} eliminada y stock devuelto al inventario.`
+                    : `Guía de Remisión ${numGreStr} eliminada del sistema.`
+            });
+        } catch (error) {
+            await client.query('ROLLBACK');
+            console.error('Error al eliminar GRE:', error);
+            return res.status(500).json({ exito: false, mensaje: error.message || 'No se pudo eliminar la Guía de Remisión.' });
+        } finally {
+            client.release();
         }
     },
 

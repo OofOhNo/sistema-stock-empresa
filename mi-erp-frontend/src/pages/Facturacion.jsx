@@ -7,7 +7,7 @@ import {
   X, Printer, Eye, Loader2, Settings, Download, CheckCircle2,
   Trash2, Layers, Tag, CreditCard, ChevronRight,
   ShieldAlert, Lock, Unlock, ShoppingBag, Zap, Banknote, Minus,
-  Truck, Bot, AlertTriangle, Wifi, WifiOff
+  Truck, Bot, AlertTriangle, Wifi, WifiOff, FileMinus2, PenLine
 } from 'lucide-react';
 import SeccionGreFactura from '../components/facturacion/SeccionGreFactura';
 import SelectorDecreceStock from '../components/facturacion/SelectorDecreceStock';
@@ -17,10 +17,12 @@ import GrePdfModal from '../components/facturacion/GrePdfModal';
 import ModalGreSuelta from '../components/facturacion/ModalGreSuelta';
 import PanelBoletasAutomaticas from '../components/facturacion/PanelBoletasAutomaticas';
 import ModalComprobanteA4 from '../components/facturacion/ModalComprobanteA4';
+import ModalAnularComprobanteNC from '../components/facturacion/ModalAnularComprobanteNC';
+import SelectorProductoBuscador from '../components/facturacion/SelectorProductoBuscador';
 import FiltroFechasBarra from '../components/facturacion/FiltroFechasBarra';
 import PaginacionLista from '../components/facturacion/PaginacionLista';
 import { escaparHtml } from '../utils/htmlPrint';
-import { obtenerInfoUnidad } from '../utils/unidades';
+import { esProductoVariosCatalogo, obtenerInfoUnidad } from '../utils/unidades';
 import { calcularRangoPresetLima, extraerFechaLimaYmd, coincideConRangoFechaLima } from '../utils/fechasLima';
 import { exportarTablaExcel, fechaHoraLocalTexto } from '../utils/excelExport';
 import BotonExportarExcel from '../components/BotonExportarExcel';
@@ -179,6 +181,7 @@ export default function Facturacion({ usuario }) {
     modo_integracion: 'DEMO_NUBEFACT',
     apisperu_url: 'https://facturacion.apisperu.com/api/v1',
     apisperu_token: '',
+    apisnet_token: '',
     detraccion_cuenta_bn: '00-000-000000',
     serie_gre_remitente: 'T001',
     serie_gre_transportista: 'V001'
@@ -205,6 +208,13 @@ export default function Facturacion({ usuario }) {
   const [montoEntregadoPos, setMontoEntregadoPos] = useState('');
   const [manualPosDecreceStock, setManualPosDecreceStock] = useState(false);
   const [cobrandoPos, setCobrandoPos] = useState(false);
+  const [posVarioAbierto, setPosVarioAbierto] = useState(false);
+  const [posVarioForm, setPosVarioForm] = useState({
+    descripcion: '',
+    codigo_unidad_sunat: 'NIU',
+    cantidad: '1',
+    precio_unitario: ''
+  });
 
   // Guías de Remisión Electrónica (GRE)
   const [catalogosGre, setCatalogosGre] = useState({ puntos_partida: [], vehiculos: [], conductores: [], bienes_frecuentes: [] });
@@ -215,6 +225,9 @@ export default function Facturacion({ usuario }) {
   const [modalGreSuelta, setModalGreSuelta] = useState(false);
   const [procesandoGreId, setProcesandoGreId] = useState(null);
   const [consultandoEstadoId, setConsultandoEstadoId] = useState(null);
+  const [comprobanteAnularNc, setComprobanteAnularNc] = useState(null);
+  const [greAEliminar, setGreAEliminar] = useState(null);
+  const [eliminandoGre, setEliminandoGre] = useState(false);
   const yaSeleccionoPedidoRef = useRef(false);
   const catalogosGreRef = useRef({ puntos_partida: [], vehiculos: [], conductores: [], bienes_frecuentes: [] });
 
@@ -348,6 +361,7 @@ export default function Facturacion({ usuario }) {
           modo_integracion: modoSeguro,
           apisperu_url: resConf.data.configuracion.apisperu_url || 'https://facturacion.apisperu.com/api/v1',
           apisperu_token: resConf.data.configuracion.apisperu_token || '',
+          apisnet_token: resConf.data.configuracion.apisnet_token || '',
           detraccion_cuenta_bn: resConf.data.configuracion.detraccion_cuenta_bn || '00-000-000000',
           serie_gre_remitente: resConf.data.configuracion.serie_gre_remitente || 'T001',
           serie_gre_transportista: resConf.data.configuracion.serie_gre_transportista || 'V001'
@@ -410,6 +424,8 @@ export default function Facturacion({ usuario }) {
         setModalConfig(false);
         setModalConfirmarEmergencia(false);
         setModalDesbloqueoSecreto(false);
+        setComprobanteAnularNc(null);
+        setGreAEliminar(null);
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -660,14 +676,29 @@ export default function Facturacion({ usuario }) {
     await ejecutarEmisionPedido();
   };
 
+  const NOMBRES_UNIDAD_SUNAT = {
+    KGM: 'Kilogramo',
+    NIU: 'Unidad',
+    BG: 'Bolsa',
+    BX: 'Caja',
+    LTR: 'Litro',
+    TNE: 'Tonelada',
+    DZN: 'Docena',
+    SA: 'Saco',
+    GLL: 'Galón',
+    ZZ: 'Servicio'
+  };
+
   const crearItemManualBase = (prod = null) => {
+    const esVarios = !prod || esProductoVariosCatalogo(prod);
     const precio = parseFloat(prod?.precio_venta || 0);
     const infoUnidad = prod ? obtenerInfoUnidad(prod) : { nombre: 'Kilogramo', simbolo: 'kg', esEntero: false };
     const codigoUnidadSunat = prod?.codigo_unidad || (infoUnidad.esEntero ? 'NIU' : 'KGM');
     return {
       id_producto: prod?.id_producto ? String(prod.id_producto) : '',
-      sku: prod?.sku || '',
-      descripcion: prod?.nombre || '',
+      es_varios: esVarios,
+      sku: prod?.sku || (esVarios ? 'VARIOS' : ''),
+      descripcion: esVarios ? '' : (prod?.nombre || ''),
       unidad_medida: prod?.unidad_medida_nombre || prod?.unidad_medida || infoUnidad.nombre,
       codigo_unidad_sunat: codigoUnidadSunat,
       tipo_afectacion_igv: prod?.tipo_afectacion_igv || '10',
@@ -753,49 +784,57 @@ export default function Facturacion({ usuario }) {
     ]);
   };
 
+  const seleccionarProductoManual = (idx, p, esVariosMode = false) => {
+    const copia = [...manualItems];
+    if (!p) {
+      const puActual = parseFloat(copia[idx].precio_unitario) || 0;
+      const cantActual = parseFloat(copia[idx].cantidad) || 1;
+      copia[idx] = {
+        ...copia[idx],
+        id_producto: '',
+        es_varios: true,
+        sku: 'VARIOS',
+        unidad_medida: copia[idx].unidad_medida || 'Kilogramo',
+        codigo_unidad_sunat: copia[idx].codigo_unidad_sunat || 'KGM',
+        subtotal: Number((cantActual * puActual).toFixed(2))
+      };
+    } else {
+      let cantAjustada = parseFloat(copia[idx].cantidad) || 1;
+      const infoUnidad = obtenerInfoUnidad(p);
+      if (infoUnidad.esEntero) {
+        cantAjustada = Math.max(1, Math.round(cantAjustada));
+      }
+      const esVar = Boolean(esVariosMode || esProductoVariosCatalogo(p));
+      const precioBase = parseFloat(p.precio_venta || 0);
+      const precioFinal = esVar && !(precioBase > 0) ? (parseFloat(copia[idx].precio_unitario) || 0) : precioBase;
+      copia[idx] = {
+        ...copia[idx],
+        id_producto: String(p.id_producto),
+        es_varios: esVar,
+        sku: p.sku || '',
+        descripcion: esVar ? (esProductoVariosCatalogo(copia[idx].descripcion) ? '' : (copia[idx].descripcion || '')) : p.nombre,
+        unidad_medida: p.unidad_medida_nombre || p.unidad_medida || infoUnidad.nombre,
+        codigo_unidad_sunat: p.codigo_unidad || (infoUnidad.esEntero ? 'NIU' : 'KGM'),
+        tipo_afectacion_igv: p.tipo_afectacion_igv || '10',
+        cantidad: cantAjustada,
+        precio_unitario: precioFinal,
+        subtotal: Number((cantAjustada * precioFinal).toFixed(2))
+      };
+    }
+    setManualItems(copia);
+  };
+
   const actualizarFilaManual = (idx, campo, valor) => {
     const copia = [...manualItems];
     copia[idx] = { ...copia[idx], [campo]: valor };
     if (campo === 'id_producto') {
-      if (!valor) {
-        copia[idx].id_producto = '';
-        copia[idx].sku = '';
-        copia[idx].unidad_medida = copia[idx].unidad_medida || 'Kilogramo';
-        copia[idx].codigo_unidad_sunat = copia[idx].codigo_unidad_sunat || 'KGM';
-      } else {
-        const p = productos.find(prod => String(prod.id_producto) === String(valor));
-        if (p) {
-          let cantAjustada = parseFloat(copia[idx].cantidad) || 1;
-          const infoUnidad = obtenerInfoUnidad(p);
-          if (infoUnidad.esEntero) {
-            cantAjustada = Math.max(1, Math.round(cantAjustada));
-            copia[idx].cantidad = cantAjustada;
-          }
-          copia[idx].sku = p.sku || '';
-          copia[idx].descripcion = p.nombre;
-          copia[idx].unidad_medida = p.unidad_medida_nombre || p.unidad_medida || infoUnidad.nombre;
-          copia[idx].codigo_unidad_sunat = p.codigo_unidad || (infoUnidad.esEntero ? 'NIU' : 'KGM');
-          copia[idx].tipo_afectacion_igv = p.tipo_afectacion_igv || '10';
-          copia[idx].precio_unitario = parseFloat(p.precio_venta || 0);
-          copia[idx].subtotal = Number((cantAjustada * parseFloat(p.precio_venta || 0)).toFixed(2));
-        }
-      }
+      const p = productos.find(prod => String(prod.id_producto) === String(valor));
+      seleccionarProductoManual(idx, p || null, !p || esProductoVariosCatalogo(p));
+      return;
     } else if (campo === 'codigo_unidad_sunat') {
-      const nombresUnidad = {
-        KGM: 'Kilogramo',
-        NIU: 'Unidad',
-        BG: 'Bolsa',
-        BX: 'Caja',
-        LTR: 'Litro',
-        TNE: 'Tonelada',
-        DZN: 'Docena',
-        SA: 'Saco',
-        GLL: 'Galón',
-        ZZ: 'Servicio'
-      };
       const cod = String(valor || 'KGM').toUpperCase();
       copia[idx].codigo_unidad_sunat = cod;
-      copia[idx].unidad_medida = nombresUnidad[cod] || cod;
+      copia[idx].unidad_medida = NOMBRES_UNIDAD_SUNAT[cod] || cod;
     } else if (campo === 'cantidad' || campo === 'precio_unitario') {
       const c = parseFloat(copia[idx].cantidad) || 0;
       const pu = parseFloat(copia[idx].precio_unitario) || 0;
@@ -941,13 +980,33 @@ export default function Facturacion({ usuario }) {
 
   const agregarFilaNota = () => {
     const prod = productos[0];
-    setFormNota({
-      ...formNota,
-      items: [
-        ...formNota.items,
-        { id_producto: prod?.id_producto || '', descripcion: prod?.nombre || '', peso: '', precio_unitario: prod?.precio_venta || '', total: '' }
-      ]
-    });
+      setFormNota({
+        ...formNota,
+        items: [
+          ...formNota.items,
+          { id_producto: prod?.id_producto || '', es_varios: !prod || esProductoVariosCatalogo(prod), descripcion: !prod || esProductoVariosCatalogo(prod) ? '' : (prod?.nombre || ''), peso: '', precio_unitario: prod?.precio_venta || '', total: '' }
+        ]
+      });
+    };
+
+  const seleccionarProductoNota = (idx, prod, esVar = false) => {
+    const items = [...formNota.items];
+    if (!prod) {
+      items[idx] = { ...items[idx], id_producto: '', es_varios: true };
+    } else {
+      const esV = Boolean(esVar || esProductoVariosCatalogo(prod));
+      items[idx] = {
+        ...items[idx],
+        id_producto: prod.id_producto,
+        es_varios: esV,
+        descripcion: esV ? '' : prod.nombre,
+        precio_unitario: prod.precio_venta || items[idx].precio_unitario || ''
+      };
+      const p = parseFloat(items[idx].peso) || 0;
+      const pu = parseFloat(items[idx].precio_unitario) || 0;
+      if (p > 0 && pu > 0) items[idx].total = (p * pu).toFixed(2);
+    }
+    setFormNota({ ...formNota, items });
   };
 
   const actualizarFilaNota = (idx, campo, valor) => {
@@ -1300,6 +1359,46 @@ export default function Facturacion({ usuario }) {
     }
   };
 
+  const agregarProductoVarioAlPos = (e) => {
+    e.preventDefault();
+    const desc = posVarioForm.descripcion.trim();
+    const cant = Number(posVarioForm.cantidad);
+    const precio = Number(posVarioForm.precio_unitario);
+    if (desc.length < 2) {
+      return toast.error('Escribe el nombre del producto vario a vender.');
+    }
+    if (!(cant > 0)) {
+      return toast.error('La cantidad debe ser mayor a 0.');
+    }
+    if (!(precio > 0)) {
+      return toast.error('El precio unitario debe ser mayor a S/ 0.00.');
+    }
+    const cod = String(posVarioForm.codigo_unidad_sunat || 'NIU').toUpperCase();
+    setCarritoPos([
+      ...carritoPos,
+      {
+        id_producto: null,
+        es_varios: true,
+        descripcion: desc,
+        cantidad: cant,
+        peso: '',
+        precio_unitario: precio,
+        subtotal: Number((cant * precio).toFixed(2)),
+        sku: 'VARIOS',
+        unidad_medida: NOMBRES_UNIDAD_SUNAT[cod] || 'Unidad',
+        codigo_unidad_sunat: cod
+      }
+    ]);
+    setPosVarioForm({
+      descripcion: '',
+      codigo_unidad_sunat: posVarioForm.codigo_unidad_sunat,
+      cantidad: '1',
+      precio_unitario: ''
+    });
+    setPosVarioAbierto(false);
+    toast.success(`"${desc}" agregado a la boleta.`);
+  };
+
   const modificarCantidadPos = (idx, delta) => {
     const item = carritoPos[idx];
     const nuevaCant = item.cantidad + delta;
@@ -1445,6 +1544,21 @@ export default function Facturacion({ usuario }) {
     }
   };
 
+  const confirmarEliminarGre = async () => {
+    if (!greAEliminar || eliminandoGre) return;
+    setEliminandoGre(true);
+    try {
+      const res = await api.delete(`/facturacion/gre/${greAEliminar.id_gre}`);
+      toast.success(res.data?.mensaje || 'Guía de Remisión eliminada.');
+      setGreAEliminar(null);
+      await cargarDatos();
+    } catch (err) {
+      toast.error(err.response?.data?.mensaje || 'No se pudo eliminar la Guía de Remisión.');
+    } finally {
+      setEliminandoGre(false);
+    }
+  };
+
   const handleConsultarEstadoComprobante = async (comp) => {
     setConsultandoEstadoId(comp.id_comprobante);
     try {
@@ -1558,30 +1672,41 @@ export default function Facturacion({ usuario }) {
     return comprobantesPorFechaVisibles;
   }, [comprobantesPorFechaVisibles, filtroOrigenComprobantes]);
 
-  const totalFacturasTabla = useMemo(
-    () => comprobantesBaseTabla.filter((c) => c.tipo_comprobante === '01').length,
+  const comprobantesActivosBase = useMemo(
+    () => comprobantesBaseTabla.filter((c) => c.estado_sunat !== 'ANULADO'),
     [comprobantesBaseTabla]
+  );
+  const totalFacturasTabla = useMemo(
+    () => comprobantesActivosBase.filter((c) => c.tipo_comprobante === '01').length,
+    [comprobantesActivosBase]
   );
   const totalBoletasTabla = useMemo(
-    () => comprobantesBaseTabla.filter((c) => c.tipo_comprobante === '03').length,
-    [comprobantesBaseTabla]
+    () => comprobantesActivosBase.filter((c) => c.tipo_comprobante === '03').length,
+    [comprobantesActivosBase]
   );
   const totalNotasTabla = useMemo(
-    () => comprobantesBaseTabla.filter((c) => c.tipo_comprobante === '07').length,
-    [comprobantesBaseTabla]
+    () => comprobantesActivosBase.filter((c) => c.tipo_comprobante === '07').length,
+    [comprobantesActivosBase]
   );
   const totalVencidasTabla = useMemo(
-    () => comprobantesBaseTabla.filter((c) => c.esta_vencida === true).length,
+    () => comprobantesActivosBase.filter((c) => c.esta_vencida === true).length,
+    [comprobantesActivosBase]
+  );
+  const totalAnuladasTabla = useMemo(
+    () => comprobantesBaseTabla.filter((c) => c.estado_sunat === 'ANULADO').length,
     [comprobantesBaseTabla]
   );
 
   const comprobantesFiltrados = useMemo(() => {
     const q = busqueda.trim().toLowerCase();
     return comprobantesBaseTabla.filter((c) => {
-      if (filtroTipo === 'vencidas') {
-        if (!c.esta_vencida) return false;
-      } else if (filtroTipo !== 'todos' && c.tipo_comprobante !== filtroTipo) {
-        return false;
+      if (filtroTipo === 'anuladas') {
+        if (c.estado_sunat !== 'ANULADO') return false;
+      } else if (filtroTipo === 'vencidas') {
+        if (!c.esta_vencida || c.estado_sunat === 'ANULADO') return false;
+      } else {
+        if (c.estado_sunat === 'ANULADO') return false;
+        if (filtroTipo !== 'todos' && c.tipo_comprobante !== filtroTipo) return false;
       }
       if (!q) return true;
       const serieCorr = `${c.serie}-${c.correlativo}`.toLowerCase();
@@ -1731,8 +1856,8 @@ export default function Facturacion({ usuario }) {
     });
   };
 
-  const totalFacturas = comprobantesVisibles.filter(c => c.tipo_comprobante === '01').length;
-  const totalBoletas = comprobantesVisibles.filter(c => c.tipo_comprobante === '03').length;
+  const totalFacturas = comprobantesVisibles.filter(c => c.tipo_comprobante === '01' && c.estado_sunat !== 'ANULADO').length;
+  const totalBoletas = comprobantesVisibles.filter(c => c.tipo_comprobante === '03' && c.estado_sunat !== 'ANULADO').length;
   const totalMonto = comprobantesVisibles
     .filter(c => c.estado_sunat === 'ACEPTADO' && c.tipo_comprobante !== '07')
     .reduce((acc, c) => acc + parseFloat(c.monto_total || 0), 0);
@@ -2209,17 +2334,94 @@ export default function Facturacion({ usuario }) {
                       Toca cualquier producto para sumarlo a la boleta con un solo clic.
                     </p>
                   </div>
-                  <div className="relative w-full sm:w-56">
-                    <Search size={15} className="absolute left-3 top-2.5 text-slate-400" />
-                    <input
-                      type="text"
-                      value={busquedaProdPos}
-                      onChange={(e) => setBusquedaProdPos(e.target.value)}
-                      placeholder="Buscar producto o código..."
-                      className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-8 pr-3 py-1.5 text-xs font-medium focus:bg-white focus:ring-2 focus:ring-indigo-500"
-                    />
+                  <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                    <div className="relative flex-1 sm:w-52">
+                      <Search size={15} className="absolute left-3 top-2.5 text-slate-400" />
+                      <input
+                        type="text"
+                        value={busquedaProdPos}
+                        onChange={(e) => setBusquedaProdPos(e.target.value)}
+                        placeholder="Buscar producto o código..."
+                        className="w-full bg-slate-50 border border-slate-200 rounded-xl pl-8 pr-3 py-1.5 text-xs font-medium focus:bg-white focus:ring-2 focus:ring-indigo-500"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setPosVarioAbierto((v) => !v)}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold border inline-flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors ${
+                        posVarioAbierto
+                          ? 'bg-indigo-600 text-white border-indigo-600'
+                          : 'bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border-indigo-200'
+                      }`}
+                    >
+                      <PenLine size={13} />
+                      <span>Producto vario</span>
+                    </button>
                   </div>
                 </div>
+
+                {posVarioAbierto && (
+                  <form onSubmit={agregarProductoVarioAlPos} className="p-3 bg-indigo-50/60 border border-indigo-200 rounded-xl space-y-2 text-xs">
+                    <div className="font-bold text-indigo-950 flex items-center justify-between gap-2">
+                      <span>Agregar producto vario (no registrado en inventario)</span>
+                      <button
+                        type="button"
+                        onClick={() => setPosVarioAbierto(false)}
+                        className="text-slate-400 hover:text-slate-700 cursor-pointer"
+                      >
+                        <X size={14} />
+                      </button>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                      <input
+                        type="text"
+                        required
+                        placeholder="Nombre del producto a vender *"
+                        value={posVarioForm.descripcion}
+                        onChange={(e) => setPosVarioForm((prev) => ({ ...prev, descripcion: e.target.value }))}
+                        className="sm:col-span-5 p-2 bg-white border border-indigo-200 rounded-lg text-xs font-semibold"
+                      />
+                      <select
+                        value={posVarioForm.codigo_unidad_sunat}
+                        onChange={(e) => setPosVarioForm((prev) => ({ ...prev, codigo_unidad_sunat: e.target.value }))}
+                        className="sm:col-span-2 p-2 bg-white border border-indigo-200 rounded-lg text-xs font-bold"
+                      >
+                        <option value="NIU">und (NIU)</option>
+                        <option value="KGM">kg (KGM)</option>
+                        <option value="BG">bolsa (BG)</option>
+                        <option value="BX">caja (BX)</option>
+                        <option value="ZZ">serv (ZZ)</option>
+                      </select>
+                      <input
+                        type="number"
+                        step="any"
+                        min="0.01"
+                        required
+                        placeholder="Cant."
+                        value={posVarioForm.cantidad}
+                        onChange={(e) => setPosVarioForm((prev) => ({ ...prev, cantidad: e.target.value }))}
+                        className="sm:col-span-2 p-2 bg-white border border-indigo-200 rounded-lg text-xs font-mono font-bold text-center"
+                      />
+                      <input
+                        type="number"
+                        step="any"
+                        min="0.01"
+                        required
+                        placeholder="Precio S/"
+                        value={posVarioForm.precio_unitario}
+                        onChange={(e) => setPosVarioForm((prev) => ({ ...prev, precio_unitario: e.target.value }))}
+                        className="sm:col-span-2 p-2 bg-white border border-indigo-200 rounded-lg text-xs font-mono font-bold text-right"
+                      />
+                      <button
+                        type="submit"
+                        className="sm:col-span-1 p-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-bold cursor-pointer flex items-center justify-center"
+                        title="Agregar al cobro"
+                      >
+                        <Plus size={15} />
+                      </button>
+                    </div>
+                  </form>
+                )}
 
                 {/* Filtros de Categoría / Tipo de Producto */}
                 {categoriasDisponibles.length > 2 && (
@@ -2794,6 +2996,17 @@ export default function Facturacion({ usuario }) {
                               <span>Reenviar</span>
                             </button>
                           )}
+                          {puedeEditarFacturacion && (
+                            <button
+                              type="button"
+                              onClick={() => setGreAEliminar(g)}
+                              className="px-2.5 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold cursor-pointer inline-flex items-center gap-1"
+                              title="Eliminar Guía de Remisión"
+                            >
+                              <Trash2 size={12} />
+                              <span>Eliminar</span>
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -2843,7 +3056,7 @@ export default function Facturacion({ usuario }) {
                     filtroTipo === 'todos' ? 'bg-indigo-600 text-white' : 'bg-slate-200 text-slate-700 hover:bg-slate-300'
                   }`}
                 >
-                  Todos ({comprobantesBaseTabla.length})
+                  Todos ({comprobantesActivosBase.length})
                 </button>
                 <button
                   type="button"
@@ -2898,6 +3111,22 @@ export default function Facturacion({ usuario }) {
                   }`}
                 >
                   Vencidas ({totalVencidasTabla})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFiltroTipo('anuladas');
+                    setPaginaComprobantes(1);
+                  }}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                    filtroTipo === 'anuladas'
+                      ? 'bg-slate-800 text-white'
+                      : totalAnuladasTabla > 0
+                      ? 'bg-slate-100 text-slate-700 border border-slate-300 hover:bg-slate-200'
+                      : 'bg-slate-200 text-slate-500 hover:bg-slate-300'
+                  }`}
+                >
+                  Anuladas ({totalAnuladasTabla})
                 </button>
               </div>
 
@@ -3082,7 +3311,10 @@ export default function Facturacion({ usuario }) {
                               {estaAnulado ? (
                                 <span className="inline-flex items-center gap-1 text-xs font-bold text-rose-700 bg-rose-50 px-2.5 py-1 rounded-full border border-rose-200">
                                   <X size={13} />
-                                  <span>Anulado</span>
+                                  <span>
+                                    Anulado
+                                    {comp.nc_anulacion_serie ? ` (${comp.nc_anulacion_serie}-${comp.nc_anulacion_correlativo})` : ''}
+                                  </span>
                                 </span>
                               ) : esObservado ? (
                                 <span className="inline-flex items-center gap-1 text-xs font-bold text-amber-800 bg-amber-50 px-2.5 py-1 rounded-full border border-amber-300">
@@ -3142,6 +3374,19 @@ export default function Facturacion({ usuario }) {
                               >
                                 <RefreshCw size={12} className={consultandoEstadoId === comp.id_comprobante ? 'animate-spin' : ''} />
                                 <span>CDR</span>
+                              </button>
+                            )}
+                          {puedeEditarFacturacion
+                            && !estaAnulado
+                            && (comp.tipo_comprobante === '01' || comp.tipo_comprobante === '03') && (
+                              <button
+                                type="button"
+                                onClick={() => setComprobanteAnularNc(comp)}
+                                title="Eliminar / Anular definitivamente emitiendo Nota de Crédito SUNAT"
+                                className="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg text-xs font-bold transition-all cursor-pointer inline-flex items-center gap-1"
+                              >
+                                <FileMinus2 size={12} />
+                                <span>Anular (NC)</span>
                               </button>
                             )}
                         </div>
@@ -3991,26 +4236,21 @@ export default function Facturacion({ usuario }) {
                 {manualItems.map((it, idx) => {
                   const prodManual = productos.find(pr => String(pr.id_producto) === String(it.id_producto));
                   const infoUnidadManual = obtenerInfoUnidad(prodManual || it);
-                  const usaDescripcionLibre = !it.id_producto || productos.length === 0;
+                  const usaDescripcionLibre = Boolean(it.es_varios) || !it.id_producto || esProductoVariosCatalogo(prodManual) || productos.length === 0;
                   return (
                   <div key={idx} className="bg-white p-3 rounded-xl border border-slate-200 grid grid-cols-1 sm:grid-cols-12 gap-2 items-start text-xs">
                     <div className="sm:col-span-4 space-y-1.5">
                       <label className="block text-[10px] text-slate-400 mb-0.5">
-                        {usaDescripcionLibre ? 'Producto / Descripción libre *:' : 'Producto:'}
+                        {usaDescripcionLibre ? 'Buscador / Productos varios *:' : 'Producto (buscar):'}
                       </label>
                       {productos.length > 0 && (
-                        <select
+                        <SelectorProductoBuscador
+                          productos={productos}
                           value={it.id_producto || ''}
-                          onChange={(e) => actualizarFilaManual(idx, 'id_producto', e.target.value)}
-                          className="w-full p-1.5 border border-slate-300 rounded-lg text-xs font-medium bg-white"
-                        >
-                          <option value="">-- Descripción libre (sin catálogo) --</option>
-                          {productos.map(pr => (
-                            <option key={pr.id_producto} value={pr.id_producto}>
-                              {pr.nombre} ({obtenerInfoUnidad(pr).simbolo})
-                            </option>
-                          ))}
-                        </select>
+                          esVarios={usaDescripcionLibre}
+                          onSelectProducto={(prod, esVar) => seleccionarProductoManual(idx, prod, esVar)}
+                          placeholder="Buscar producto por nombre o SKU..."
+                        />
                       )}
                       {usaDescripcionLibre && (
                         <div className="flex gap-1.5">
@@ -4019,7 +4259,7 @@ export default function Facturacion({ usuario }) {
                             required
                             value={it.descripcion || ''}
                             onChange={(e) => actualizarFilaManual(idx, 'descripcion', e.target.value)}
-                            placeholder="Ej: Costilla de cerdo fresca"
+                            placeholder="Escribe el nombre del producto a vender *"
                             className="w-full p-1.5 border border-indigo-300 bg-indigo-50/30 rounded-lg text-xs font-medium focus:outline-hidden focus:ring-2 focus:ring-indigo-500"
                           />
                           <select
@@ -4271,8 +4511,17 @@ export default function Facturacion({ usuario }) {
 
                 {formNota.items.map((it, idx) => (
                   <div key={idx} className="bg-white p-3 rounded-xl border border-slate-200 grid grid-cols-1 sm:grid-cols-12 gap-2 items-center text-xs">
-                    <div className="sm:col-span-5">
-                      <label className="block text-[10px] text-slate-400 mb-0.5">Descripción:</label>
+                    <div className="sm:col-span-5 space-y-1">
+                      <label className="block text-[10px] text-slate-400">Producto (buscar o escribir libre):</label>
+                      {productos.length > 0 && (
+                        <SelectorProductoBuscador
+                          productos={productos}
+                          value={it.id_producto || ''}
+                          esVarios={Boolean(it.es_varios || !it.id_producto)}
+                          onSelectProducto={(prod, esVar) => seleccionarProductoNota(idx, prod, esVar)}
+                          placeholder="Buscar producto..."
+                        />
+                      )}
                       <input
                         type="text"
                         required
@@ -4611,6 +4860,18 @@ export default function Facturacion({ usuario }) {
                       className="w-full p-2.5 bg-white border border-slate-300 rounded-xl font-mono text-xs"
                     />
                   </div>
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">
+                      Token Consultas RUC Anexos (apis.net.pe v2 - Opcional)
+                    </label>
+                    <input
+                      type="password"
+                      value={formConfig.apisnet_token || ''}
+                      onChange={(e) => setFormConfig({ ...formConfig, apisnet_token: e.target.value })}
+                      placeholder="Opcional: permite obtener automáticamente todos los establecimientos anexos SUNAT de cada RUC"
+                      className="w-full p-2.5 bg-white border border-slate-300 rounded-xl font-mono text-xs"
+                    />
+                  </div>
                 </div>
               )}
 
@@ -4943,6 +5204,87 @@ export default function Facturacion({ usuario }) {
             if (guiaNueva) setGuiaPreview(guiaNueva);
           }}
         />
+      )}
+
+      {comprobanteAnularNc && (
+        <ModalAnularComprobanteNC
+          comprobante={comprobanteAnularNc}
+          configSunat={configSunat || {}}
+          onClose={() => setComprobanteAnularNc(null)}
+          onAnulado={async () => {
+            await cargarDatos();
+          }}
+        />
+      )}
+
+      {greAEliminar && (
+        <div
+          onClick={() => !eliminandoGre && setGreAEliminar(null)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-2xl max-w-md w-full shadow-2xl border border-rose-200 overflow-hidden"
+          >
+            <div className="p-5 bg-rose-950 text-white flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <Trash2 size={18} className="text-rose-300" />
+                <h3 className="text-base font-bold !text-white" style={{ color: '#ffffff' }}>
+                  Eliminar Guía de Remisión {greAEliminar.serie}-{String(greAEliminar.correlativo).padStart(8, '0')}
+                </h3>
+              </div>
+              <button
+                type="button"
+                disabled={eliminandoGre}
+                onClick={() => setGreAEliminar(null)}
+                className="text-rose-200 hover:text-white p-1 rounded-lg cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <div className="p-6 space-y-4 text-xs text-slate-700">
+              <p>
+                ¿Deseas eliminar la Guía de Remisión{' '}
+                <strong className="font-mono text-slate-900">
+                  {greAEliminar.serie}-{String(greAEliminar.correlativo).padStart(8, '0')}
+                </strong>{' '}
+                para <strong>{greAEliminar.destinatario_razon_social}</strong>?
+              </p>
+              {greAEliminar.estado_sunat === 'ACEPTADO' && (greAEliminar.modo_emision === 'APISPERU' || greAEliminar.modo_emision === 'NUBEFACT_REAL') && (
+                <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-amber-900 text-[11px] flex items-start gap-2">
+                  <AlertTriangle size={15} className="text-amber-600 shrink-0 mt-0.5" />
+                  <span>
+                    Esta guía ya fue <strong>ACEPTADA en SUNAT</strong>. Al eliminarla se quitará del sistema ERP; si el traslado no se realizó, recuerda darle de baja también desde tu portal <strong>SUNAT Clave SOL</strong> (SUNAT no expone baja automática vía API para GRE).
+                  </span>
+                </div>
+              )}
+              {greAEliminar.stock_descontado && !greAEliminar.id_comprobante && (
+                <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-900 text-[11px] font-semibold">
+                  Esta GRE descontó stock de forma independiente; al eliminarla se devolverán los productos al inventario.
+                </div>
+              )}
+              <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  disabled={eliminandoGre}
+                  onClick={() => setGreAEliminar(null)}
+                  className="px-4 py-2 text-slate-600 hover:bg-slate-100 font-bold rounded-xl cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  disabled={eliminandoGre}
+                  onClick={() => void confirmarEliminarGre()}
+                  className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold rounded-xl shadow-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  {eliminandoGre ? <Loader2 size={14} className="animate-spin" /> : <Trash2 size={14} />}
+                  <span>{eliminandoGre ? 'Eliminando...' : 'Eliminar Guía'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* ADVERTENCIA PREVIA NO BLOQUEANTE ANTES DE EMITIR FACTURA (01) */}

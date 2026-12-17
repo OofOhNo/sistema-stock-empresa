@@ -20,7 +20,8 @@ import {
   TrendingUp,
   ChevronDown,
   ChevronUp,
-  Eye
+  Eye,
+  FileMinus2
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../../api';
@@ -36,6 +37,7 @@ import SelectorDecreceStock from './SelectorDecreceStock';
 import FiltroFechasBarra from './FiltroFechasBarra';
 import PaginacionLista from './PaginacionLista';
 import ModalComprobanteA4 from './ModalComprobanteA4';
+import ModalAnularComprobanteNC from './ModalAnularComprobanteNC';
 
 const CONFIG_INICIAL = {
   activo: false,
@@ -232,6 +234,7 @@ export default function PanelBoletasAutomaticas({
   const [porPaginaCola, setPorPaginaCola] = useState(15);
   const [totalFiltradoCola, setTotalFiltradoCola] = useState(0);
   const [modalBoletaA4, setModalBoletaA4] = useState(null);
+  const [boletaAnularNc, setBoletaAnularNc] = useState(null);
   const [cargando, setCargando] = useState(true);
   const [cargandoCola, setCargandoCola] = useState(false);
   const [guardando, setGuardando] = useState(false);
@@ -1652,11 +1655,18 @@ export default function PanelBoletasAutomaticas({
                         S/ {Number(item.monto_total || 0).toFixed(2)}
                       </td>
                       <td className="py-3 px-4 whitespace-nowrap">
-                        <span
-                          className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${badge.clase}`}
-                        >
-                          {badge.etiqueta}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-1">
+                          <span
+                            className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${badge.clase}`}
+                          >
+                            {badge.etiqueta}
+                          </span>
+                          {item.estado_sunat === 'ANULADO' && (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border bg-rose-50 text-rose-700 border-rose-200">
+                              Anulada (NC)
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="py-3 px-4 text-right whitespace-nowrap">
                         <div className="inline-flex flex-wrap justify-end items-center gap-1.5">
@@ -1715,6 +1725,23 @@ export default function PanelBoletasAutomaticas({
                             </>
                           )}
 
+                          {puedeEditar && item.estado_sunat !== 'ANULADO' && (
+                            <button
+                              type="button"
+                              onClick={() => setBoletaAnularNc({
+                                ...item,
+                                tipo_comprobante: item.tipo_comprobante || '03',
+                                nombre_cliente: item.cliente_nombre || 'CLIENTES VARIOS',
+                                documento_cliente: item.cliente_numero_doc || '00000000'
+                              })}
+                              className="min-h-[34px] px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 hover:bg-rose-100 border border-rose-200 text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                              title="Anular esta boleta emitiendo una Nota de Crédito ante SUNAT"
+                            >
+                              <FileMinus2 size={13} />
+                              <span>Anular (NC)</span>
+                            </button>
+                          )}
+
                           {puedeEditar && item.estado !== 'PENDIENTE' && (
                             <button
                               type="button"
@@ -1752,6 +1779,19 @@ export default function PanelBoletasAutomaticas({
           configSunat={configSunat}
           infoModo={modalBoletaA4.infoModo}
           onClose={() => setModalBoletaA4(null)}
+        />
+      )}
+
+      {boletaAnularNc && (
+        <ModalAnularComprobanteNC
+          comprobante={boletaAnularNc}
+          configSunat={configSunat}
+          onClose={() => setBoletaAnularNc(null)}
+          onAnulado={async () => {
+            await cargarCola(colaQueryRef.current, true);
+            await cargarResumenPeriodo(filtroPeriodoRef.current);
+            if (onBoletaGeneradaRef.current) await onBoletaGeneradaRef.current();
+          }}
         />
       )}
     </div>

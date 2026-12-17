@@ -30,8 +30,9 @@ router.patch('/boletas-auto/cola/:id/estado', verificarToken, requierePermiso('f
 
 // Guías de Remisión Electrónica (GRE EG07) y catálogos frecuentes
 router.get('/gre/catalogos', verificarToken, requierePermiso(['facturacion', 'ubicaciones'], 'ver'), facturaController.listarCatalogosGre);
-router.get('/gre/puntos-llegada/:ruc', verificarToken, requierePermiso('facturacion', 'ver'), facturaController.obtenerPuntosLlegadaPorRuc);
-router.post('/gre/puntos-llegada', verificarToken, requierePermiso('facturacion', 'editar'), facturaController.guardarPuntoLlegadaRuc);
+router.get('/gre/puntos-llegada/:ruc', verificarToken, requierePermiso(['facturacion', 'clientes'], 'ver'), facturaController.obtenerPuntosLlegadaPorRuc);
+router.post('/gre/puntos-llegada', verificarToken, requierePermiso(['facturacion', 'clientes'], 'editar'), facturaController.guardarPuntoLlegadaRuc);
+router.delete('/gre/puntos-llegada/:id', verificarToken, requierePermiso(['facturacion', 'clientes'], 'editar'), facturaController.eliminarPuntoLlegadaRuc);
 router.post('/gre/puntos-partida', verificarToken, esAdmin, facturaController.crearPuntoPartidaGre);
 router.delete('/gre/puntos-partida/:id', verificarToken, esAdmin, facturaController.eliminarPuntoPartidaGre);
 router.post('/gre/vehiculos', verificarToken, requierePermiso('ubicaciones', 'editar'), facturaController.crearVehiculoGre);
@@ -42,6 +43,7 @@ router.delete('/gre/conductores/:id', verificarToken, esAdmin, facturaController
 router.get('/gre', verificarToken, requierePermiso('facturacion', 'ver'), facturaController.listarGres);
 router.post('/gre', verificarToken, requierePermiso('facturacion', 'editar'), facturaController.emitirGreStandalone);
 router.get('/gre/:id/detalle', verificarToken, requierePermiso('facturacion', 'ver'), facturaController.obtenerDetalleGre);
+router.delete('/gre/:id', verificarToken, requierePermiso('facturacion', 'editar'), facturaController.eliminarGre);
 router.get('/gre/:id/xml', verificarToken, requierePermiso('facturacion', 'ver'), facturaController.descargarXmlGre);
 router.get('/gre/:id/cdr', verificarToken, requierePermiso('facturacion', 'ver'), facturaController.descargarCdrGre);
 router.post('/gre/:id/consultar', verificarToken, requierePermiso('facturacion', 'ver'), facturaController.consultarGreSunat);

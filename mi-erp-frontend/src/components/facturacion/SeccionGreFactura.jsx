@@ -1,7 +1,12 @@
 import { useState, useEffect } from 'react';
 import toast from 'react-hot-toast';
 import api from '../../api';
-import { Truck, MapPin, UserCheck, Plus, PackageCheck, Shield, Loader2 } from 'lucide-react';
+import { Truck, MapPin, UserCheck, Plus, PackageCheck, Shield, Loader2, Trash2 } from 'lucide-react';
+import {
+  consultarPuntosLlegadaRucApi,
+  eliminarPuntoLlegadaRucApi,
+  guardarPuntoLlegadaRucApi
+} from './greUtils';
 
 /**
  * Formulario de Guía de Remisión Electrónica (Serie EG07) adjunta a cada Factura (01).
@@ -31,8 +36,11 @@ export default function SeccionGreFactura({
 
   // Puntos de llegada SUNAT basados en el RUC del destinatario
   const [puntosLlegadaSunat, setPuntosLlegadaSunat] = useState([]);
+  const [metaLlegadas, setMetaLlegadas] = useState({ tiene_token_anexos: false });
   const [cargandoLlegadas, setCargandoLlegadas] = useState(false);
   const [modoLlegadaManual, setModoLlegadaManual] = useState(false);
+  const [nuevoTipoLlegada, setNuevoTipoLlegada] = useState('SUCURSAL / ANEXO');
+  const [guardandoLlegada, setGuardandoLlegada] = useState(false);
 
   const puntos = catalogosGre.puntos_partida || [];
   const vehiculos = catalogosGre.vehiculos || [];
@@ -44,24 +52,33 @@ export default function SeccionGreFactura({
 
     const consultarPuntosLlegada = async () => {
       if (!ruc) {
-        if (!cancelado) setPuntosLlegadaSunat([]);
+        if (!cancelado) {
+          setPuntosLlegadaSunat([]);
+          setMetaLlegadas({ tiene_token_anexos: false });
+        }
         return;
       }
       if (!cancelado) setCargandoLlegadas(true);
       try {
-        const res = await api.get(`/facturacion/gre/puntos-llegada/${encodeURIComponent(ruc)}`);
+        const { puntos: lista, meta } = await consultarPuntosLlegadaRucApi(ruc);
         if (cancelado) return;
-        const lista = res.data?.puntos || [];
         setPuntosLlegadaSunat(lista);
+        setMetaLlegadas(meta || { tiene_token_anexos: false });
         if (lista.length > 0) {
           setModoLlegadaManual(false);
           setGreForm((prev) => {
-            const actualEnLista = lista.some((pt) => pt.direccion === prev.punto_llegada_direccion);
-            if (!prev.punto_llegada_direccion || !actualEnLista) {
+            const coincidencia = lista.find((pt) => pt.direccion === prev.punto_llegada_direccion);
+            if (!prev.punto_llegada_direccion || !coincidencia) {
               return {
                 ...prev,
                 punto_llegada_ubigeo: lista[0].ubigeo || '',
                 punto_llegada_direccion: lista[0].direccion
+              };
+            }
+            if (!prev.punto_llegada_ubigeo && coincidencia.ubigeo) {
+              return {
+                ...prev,
+                punto_llegada_ubigeo: coincidencia.ubigeo
               };
             }
             return prev;
@@ -102,20 +119,46 @@ export default function SeccionGreFactura({
     if (!ruc || !greForm.punto_llegada_direccion?.trim()) {
       return toast.error('Ingresa una dirección válida para guardarla.');
     }
+    setGuardandoLlegada(true);
     try {
-      const res = await api.post('/facturacion/gre/puntos-llegada', {
+      const puntoGuardado = await guardarPuntoLlegadaRucApi({
         ruc,
         ubigeo: greForm.punto_llegada_ubigeo || '',
         direccion: greForm.punto_llegada_direccion.trim(),
-        tipo: 'SUCURSAL / ANEXO'
+        tipo: nuevoTipoLlegada || 'SUCURSAL / ANEXO'
       });
-      if (res.data?.punto) {
-        setPuntosLlegadaSunat((prev) => [...prev.filter((p) => p.direccion !== res.data.punto.direccion), res.data.punto]);
+      if (puntoGuardado) {
+        setPuntosLlegadaSunat((prev) => [...prev.filter((p) => p.direccion !== puntoGuardado.direccion), puntoGuardado]);
+        setGreForm((prev) => ({
+          ...prev,
+          punto_llegada_ubigeo: puntoGuardado.ubigeo || prev.punto_llegada_ubigeo,
+          punto_llegada_direccion: puntoGuardado.direccion
+        }));
         setModoLlegadaManual(false);
-        toast.success('Dirección guardada en la lista de establecimientos del cliente.');
+        toast.success('Ubicación de llegada guardada en la lista de establecimientos del cliente.');
       }
     } catch (err) {
       toast.error(err.response?.data?.mensaje || 'No se pudo guardar la dirección.');
+    } finally {
+      setGuardandoLlegada(false);
+    }
+  };
+
+  const eliminarDireccionLlegadaSeleccionada = async (pt) => {
+    if (!pt?.id_punto_llegada) return;
+    try {
+      await eliminarPuntoLlegadaRucApi(pt.id_punto_llegada);
+      const restantes = puntosLlegadaSunat.filter((p) => p.id_punto_llegada !== pt.id_punto_llegada);
+      setPuntosLlegadaSunat(restantes);
+      setGreForm((prev) => ({
+        ...prev,
+        punto_llegada_ubigeo: restantes[0]?.ubigeo || '',
+        punto_llegada_direccion: restantes[0]?.direccion || ''
+      }));
+      if (restantes.length === 0) setModoLlegadaManual(true);
+      toast.success('Ubicación de llegada eliminada.');
+    } catch (err) {
+      toast.error(err.response?.data?.mensaje || 'No se pudo eliminar la ubicación.');
     }
   };
 
@@ -439,35 +482,69 @@ export default function SeccionGreFactura({
         </div>
 
         <div>
-          <div className="flex items-center justify-between mb-1">
+          <div className="flex flex-wrap items-center justify-between gap-1 mb-1">
             <label className="font-bold text-slate-700 flex items-center gap-1.5">
-              <span>Punto de Llegada (SUNAT por RUC) *</span>
+              <span>Punto de Llegada ({puntosLlegadaSunat.length > 0 ? `${puntosLlegadaSunat.length} opc.` : 'SUNAT'}) *</span>
               {cargandoLlegadas && <Loader2 size={11} className="animate-spin text-sky-600" />}
             </label>
-            {puntosLlegadaSunat.length > 0 && modoLlegadaManual && (
-              <button
-                type="button"
-                onClick={() => handleSelectPuntoLlegada(puntosLlegadaSunat[0].direccion)}
-                className="text-[10px] font-bold text-sky-700 hover:underline cursor-pointer"
-              >
-                Usar lista SUNAT ({puntosLlegadaSunat.length})
-              </button>
-            )}
+            <div className="flex items-center gap-2">
+              {puntosLlegadaSunat.length > 0 && modoLlegadaManual ? (
+                <button
+                  type="button"
+                  onClick={() => handleSelectPuntoLlegada(puntosLlegadaSunat[0].direccion)}
+                  className="text-[10px] font-bold text-sky-700 hover:underline cursor-pointer"
+                >
+                  Volver a lista ({puntosLlegadaSunat.length})
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => handleSelectPuntoLlegada('__MANUAL__')}
+                  className="text-[10px] font-bold text-indigo-600 hover:underline cursor-pointer flex items-center gap-0.5"
+                >
+                  <Plus size={11} />
+                  <span>Agregar ubicación</span>
+                </button>
+              )}
+            </div>
           </div>
           {puntosLlegadaSunat.length > 0 && !modoLlegadaManual ? (
             <div className="space-y-1.5">
-              <select
-                value={greForm.punto_llegada_direccion || ''}
-                onChange={(e) => handleSelectPuntoLlegada(e.target.value)}
-                className="w-full p-2 border border-slate-300 rounded-lg bg-white text-xs"
-              >
-                {puntosLlegadaSunat.map((pt, idx) => (
-                  <option key={pt.id_punto_llegada || idx} value={pt.direccion}>
-                    {pt.ubigeo ? `[${pt.ubigeo}] ` : ''}{pt.tipo ? `${pt.tipo} — ` : ''}{pt.direccion}
-                  </option>
-                ))}
-                <option value="__MANUAL__">✏️ Escribir / agregar otra dirección...</option>
-              </select>
+              {(() => {
+                const ptActual = puntosLlegadaSunat.find((p) => p.direccion === greForm.punto_llegada_direccion);
+                const puedeBorrarPt = ptActual && ptActual.origen !== 'SUNAT' && ptActual.origen !== 'SUNAT_ANEXO' && ptActual.id_punto_llegada;
+                return (
+                  <div className="flex items-center gap-1.5">
+                    <select
+                      value={greForm.punto_llegada_direccion || ''}
+                      onChange={(e) => handleSelectPuntoLlegada(e.target.value)}
+                      className="w-full p-2 border border-slate-300 rounded-lg bg-white text-xs"
+                    >
+                      {puntosLlegadaSunat.map((pt, idx) => (
+                        <option key={pt.id_punto_llegada || idx} value={pt.direccion}>
+                          {pt.ubigeo ? `[${pt.ubigeo}] ` : ''}{pt.tipo ? `${pt.tipo} — ` : ''}{pt.direccion}
+                        </option>
+                      ))}
+                      <option value="__MANUAL__">✏️ Escribir / agregar otra ubicación de llegada...</option>
+                    </select>
+                    {puedeBorrarPt && (
+                      <button
+                        type="button"
+                        onClick={() => void eliminarDireccionLlegadaSeleccionada(ptActual)}
+                        title="Quitar esta ubicación guardada"
+                        className="p-2 border border-slate-200 hover:border-rose-300 text-slate-400 hover:text-rose-600 rounded-lg bg-white cursor-pointer shrink-0"
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    )}
+                  </div>
+                );
+              })()}
+              {!metaLlegadas.tiene_token_anexos && puntosLlegadaSunat.length === 1 && (
+                <p className="text-[10px] text-slate-500 leading-snug">
+                  SUNAT público solo devuelve el Domicilio Fiscal principal. Usa <strong>+ Agregar ubicación</strong> arriba (o edita el cliente) para añadir sus otras sedes/almacenes, o configura el Token RUC v2 en Config. SUNAT.
+                </p>
+              )}
               {!/^\d{6}$/.test(String(greForm.punto_llegada_ubigeo || '').trim()) && (
                 <div className="flex items-center gap-2 bg-amber-50 border border-amber-200 rounded-lg p-1.5">
                   <span className="text-[10px] font-bold text-amber-800 whitespace-nowrap">
@@ -487,7 +564,17 @@ export default function SeccionGreFactura({
             </div>
           ) : (
             <div className="space-y-1.5">
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+              <div className="grid grid-cols-1 sm:grid-cols-4 gap-1.5">
+                <select
+                  value={nuevoTipoLlegada}
+                  onChange={(e) => setNuevoTipoLlegada(e.target.value)}
+                  className="p-2 border border-slate-300 rounded-lg bg-white text-xs font-semibold"
+                >
+                  <option value="SUCURSAL / ANEXO">SUCURSAL</option>
+                  <option value="LOCAL COMERCIAL">LOCAL COMERCIAL</option>
+                  <option value="ALMACÉN / DEPÓSITO">ALMACÉN</option>
+                  <option value="TIENDA / PUNTO VENTA">TIENDA</option>
+                </select>
                 <input
                   type="text"
                   maxLength={6}
@@ -508,10 +595,11 @@ export default function SeccionGreFactura({
               {destinatarioDocumento && greForm.punto_llegada_direccion?.trim() && (
                 <button
                   type="button"
-                  onClick={guardarDireccionLlegadaSucursal}
-                  className="text-[10px] font-bold text-indigo-600 hover:underline cursor-pointer"
+                  disabled={guardandoLlegada}
+                  onClick={() => void guardarDireccionLlegadaSucursal()}
+                  className="text-[10px] font-bold text-indigo-600 hover:underline cursor-pointer disabled:opacity-50"
                 >
-                  + Guardar esta dirección en establecimientos del RUC {destinatarioDocumento}
+                  {guardandoLlegada ? 'Guardando ubicación...' : `+ Guardar esta ubicación para RUC ${destinatarioDocumento}`}
                 </button>
               )}
             </div>

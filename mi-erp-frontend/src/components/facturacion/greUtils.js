@@ -1,3 +1,5 @@
+import api from '../../api';
+
 export function crearEstadoGreInicial(catalogos = {}, direccionLlegada = '') {
   const defPt = catalogos.puntos_partida?.[0];
   const defVeh = catalogos.vehiculos?.[0];
@@ -71,4 +73,31 @@ export function validarFormularioGre(greForm = {}, configSunat = null) {
   }
 
   return null;
+}
+
+export async function consultarPuntosLlegadaRucApi(ruc) {
+  const rucLimpio = String(ruc || '').trim();
+  if (!rucLimpio) {
+    return { puntos: [], meta: { tiene_token_anexos: false, anexos_sunat_ok: false } };
+  }
+  const res = await api.get(`/facturacion/gre/puntos-llegada/${encodeURIComponent(rucLimpio)}`);
+  return {
+    puntos: res.data?.puntos || [],
+    meta: res.data?.meta || { tiene_token_anexos: false, anexos_sunat_ok: false }
+  };
+}
+
+export async function guardarPuntoLlegadaRucApi({ ruc, tipo = 'SUCURSAL / ANEXO', ubigeo = '', direccion }) {
+  const res = await api.post('/facturacion/gre/puntos-llegada', {
+    ruc: String(ruc || '').trim(),
+    tipo: String(tipo || 'SUCURSAL / ANEXO').trim(),
+    ubigeo: String(ubigeo || '').trim(),
+    direccion: String(direccion || '').trim()
+  });
+  return res.data?.punto || null;
+}
+
+export async function eliminarPuntoLlegadaRucApi(idPunto) {
+  const res = await api.delete(`/facturacion/gre/puntos-llegada/${idPunto}`);
+  return res.data;
 }

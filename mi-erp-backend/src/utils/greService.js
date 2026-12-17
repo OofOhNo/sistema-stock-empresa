@@ -496,6 +496,7 @@ async function crearGreInterna(client, {
     const bienes = Array.isArray(gre.bienes) && gre.bienes.length > 0
         ? gre.bienes.map((b, idx) => ({
             ...b,
+            id_producto: b.id_producto ? (parseInt(b.id_producto, 10) || null) : null,
             orden: b.orden || idx + 1,
             codigo_unidad_sunat: normalizarUnidadSunat(b.codigo_unidad_sunat || b.unidad_medida, 'KGM')
         }))
@@ -510,6 +511,7 @@ async function crearGreInterna(client, {
             const esUnidadPeso = codigoUnidadSunat === 'KGM' || codigoUnidadSunat === 'GRM';
             const cantidadFinal = cant > 0 ? cant : (esUnidadPeso && peso > 0 ? peso : 1);
             return {
+                id_producto: it.id_producto ? (parseInt(it.id_producto, 10) || null) : null,
                 orden: idx + 1,
                 bien_normalizado: Boolean(it.bien_normalizado),
                 codigo_bien: it.codigo_bien || it.codigo || it.sku || '',
@@ -972,7 +974,28 @@ async function reenviarGreEnNubefact(dbPool, idGre, configEmisor) {
     return rows[0];
 }
 
-async function consultarPuntosLlegadaPorRuc(dbPool, rucRaw) {
+async function obtenerConfigAnexosLocal(dbPool) {
+    let apisnetToken = String(process.env.APISNET_TOKEN || '').trim();
+    let rucEmisor = String(process.env.SUNAT_RUC_EMISOR || '').trim();
+    try {
+        const res = await dbPool.query(
+            'SELECT ruc_emisor, COALESCE(apisnet_token, \'\') AS apisnet_token FROM configuracion_empresa_sunat WHERE id_config = 1'
+        );
+        if (res.rows[0]) {
+            if (!apisnetToken && res.rows[0].apisnet_token) {
+                apisnetToken = String(res.rows[0].apisnet_token).trim();
+            }
+            if (!rucEmisor && res.rows[0].ruc_emisor) {
+                rucEmisor = String(res.rows[0].ruc_emisor).trim();
+            }
+        }
+    } catch {
+        // Silencioso si la columna o tabla aún no existe
+    }
+    return { apisnetToken, rucEmisor };
+}
+
+async function consultarPuntosLlegadaDetallado(dbPool, rucRaw, options = {}) {
     const ruc = String(rucRaw || '').trim();
     const resultadosExistentes = async () => {
         if (!ruc) return [];
@@ -984,27 +1007,99 @@ async function consultarPuntosLlegadaPorRuc(dbPool, rucRaw) {
         return r.rows;
     };
 
-    if (!ruc) return [];
+    if (!ruc) {
+        return { puntos: [], tiene_token_anexos: false, anexos_sunat_ok: false };
+    }
 
-    // Asegurar dirección guardada del cliente en BD como respaldo/opción
+    const { apisnetToken: tokenDb, rucEmisor: rucEmisorDb } = await obtenerConfigAnexosLocal(dbPool);
+    const tokenV2 = String(options.apisnetToken || tokenDb || '').trim();
+    const rucEmisor = String(options.rucEmisor || rucEmisorDb || '').trim();
+
+    // 1. Asegurar TODAS las direcciones registradas en clientes para este documento
     try {
         const cliRes = await dbPool.query(
-            'SELECT direccion FROM clientes WHERE numero_documento = $1 AND direccion IS NOT NULL AND TRIM(direccion) != \'\' LIMIT 1',
+            'SELECT direccion FROM clientes WHERE numero_documento = $1 AND direccion IS NOT NULL AND TRIM(direccion) != \'\'',
             [ruc]
         );
-        if (cliRes.rows.length > 0) {
-            await dbPool.query(`
-                INSERT INTO gre_puntos_llegada_cliente (ruc, codigo_anexo, tipo, ubigeo, direccion, origen)
-                VALUES ($1, 'CLI1', 'DIRECCIÓN REGISTRADA', '', $2, 'CLIENTE')
-                ON CONFLICT (ruc, direccion) DO NOTHING;
-            `, [ruc, cliRes.rows[0].direccion.trim()]);
+        for (const row of cliRes.rows) {
+            const partes = String(row.direccion || '')
+                .split(/[|\n;]+/)
+                .map((s) => s.trim())
+                .filter((s) => s && s !== '-' && s.toUpperCase() !== 'VENTA EN MOSTRADOR');
+            for (let i = 0; i < partes.length; i += 1) {
+                await dbPool.query(`
+                    INSERT INTO gre_puntos_llegada_cliente (ruc, codigo_anexo, tipo, ubigeo, direccion, origen)
+                    VALUES ($1, $2, 'DIRECCIÓN REGISTRADA', '', $3, 'CLIENTE')
+                    ON CONFLICT (ruc, direccion) DO NOTHING;
+                `, [ruc, `CLI${i + 1}`, partes[i]]);
+            }
         }
     } catch {
         // No bloquear si falla respaldo de cliente
     }
 
-    // Consultar SUNAT por RUC si es RUC válido de 11 dígitos
+    // 2. Respaldar puntos de llegada ya usados en GRE previas para este RUC
+    try {
+        const greHistRes = await dbPool.query(`
+            SELECT DISTINCT punto_llegada_ubigeo, punto_llegada_direccion
+            FROM guias_remision
+            WHERE destinatario_num_doc = $1
+              AND punto_llegada_direccion IS NOT NULL
+              AND TRIM(punto_llegada_direccion) != ''
+            LIMIT 25;
+        `, [ruc]);
+        for (const gRow of greHistRes.rows) {
+            const dir = String(gRow.punto_llegada_direccion || '').trim();
+            const ub = String(gRow.punto_llegada_ubigeo || '').trim();
+            if (!dir) continue;
+            await dbPool.query(`
+                INSERT INTO gre_puntos_llegada_cliente (ruc, codigo_anexo, tipo, ubigeo, direccion, origen)
+                VALUES ($1, 'HIST', 'UBICACIÓN GRE PREVIA', $2, $3, 'GRE_HISTORIAL')
+                ON CONFLICT (ruc, direccion) DO UPDATE SET
+                    ubigeo = COALESCE(NULLIF(gre_puntos_llegada_cliente.ubigeo, ''), EXCLUDED.ubigeo);
+            `, [ruc, ub, dir]);
+        }
+    } catch {
+        // Continuar si no hay historial GRE
+    }
+
+    // 3. Si es traslado entre establecimientos propios, incluir locales de partida y ubicaciones propias
+    if (rucEmisor && ruc === rucEmisor) {
+        try {
+            const [resPt, resUb] = await Promise.all([
+                dbPool.query('SELECT tipo, ubigeo, domicilio FROM gre_puntos_partida WHERE activo = TRUE ORDER BY id_punto ASC'),
+                dbPool.query('SELECT nombre, direccion_completa FROM ubicaciones WHERE activo = TRUE AND direccion_completa IS NOT NULL AND TRIM(direccion_completa) != \'\'')
+            ]);
+            for (const pt of resPt.rows) {
+                const dirPt = String(pt.domicilio || '').trim();
+                if (!dirPt) continue;
+                const tipoPt = pt.tipo && pt.tipo !== '-' ? String(pt.tipo).trim() : 'ESTABLECIMIENTO EMPRESA';
+                await dbPool.query(`
+                    INSERT INTO gre_puntos_llegada_cliente (ruc, codigo_anexo, tipo, ubigeo, direccion, origen)
+                    VALUES ($1, 'LOC', $2, $3, $4, 'EMPRESA')
+                    ON CONFLICT (ruc, direccion) DO UPDATE SET
+                        ubigeo = COALESCE(NULLIF(gre_puntos_llegada_cliente.ubigeo, ''), EXCLUDED.ubigeo);
+                `, [ruc, tipoPt, String(pt.ubigeo || '').trim(), dirPt]);
+            }
+            for (const ubRow of resUb.rows) {
+                const dirUb = String(ubRow.direccion_completa || '').trim();
+                if (!dirUb) continue;
+                await dbPool.query(`
+                    INSERT INTO gre_puntos_llegada_cliente (ruc, codigo_anexo, tipo, ubigeo, direccion, origen)
+                    VALUES ($1, 'SEDE', $2, '', $3, 'EMPRESA')
+                    ON CONFLICT (ruc, direccion) DO NOTHING;
+                `, [ruc, String(ubRow.nombre || 'SEDE / ALMACÉN').trim().toUpperCase(), dirUb]);
+            }
+        } catch {
+            // Silencioso
+        }
+    }
+
+    let anexosSunatOk = false;
+
+    // 4. Consultar SUNAT por RUC si es RUC válido de 11 dígitos
     if (/^(10|15|16|17|20)\d{9}$/.test(ruc)) {
+        let fiscalGuardado = false;
         try {
             const ctrl = new AbortController();
             const timer = setTimeout(() => ctrl.abort(), 4500);
@@ -1041,28 +1136,65 @@ async function consultarPuntosLlegadaPorRuc(dbPool, rucRaw) {
                         String(data.provincia || '').trim(),
                         String(data.distrito || '').trim()
                     ]);
+                    fiscalGuardado = true;
                 }
             }
         } catch {
-            // Silencioso: si SUNAT/apis.net.pe no responde, devolver lo guardado en BD
+            // Intentar respaldo abierto si apis.net.pe devuelve timeout/429
+        }
+
+        if (!fiscalGuardado) {
+            try {
+                const ctrlOpen = new AbortController();
+                const timerOpen = setTimeout(() => ctrlOpen.abort(), 4500);
+                const respOpen = await fetch(`https://openruc.com/api/ruc/${encodeURIComponent(ruc)}`, {
+                    signal: ctrlOpen.signal
+                });
+                clearTimeout(timerOpen);
+                if (respOpen.ok) {
+                    const dataOpen = await respOpen.json();
+                    const dirOpen = String(dataOpen.direccion || '').trim();
+                    if (dirOpen) {
+                        await dbPool.query(`
+                            INSERT INTO gre_puntos_llegada_cliente (
+                                ruc, codigo_anexo, tipo, ubigeo, direccion, origen
+                            )
+                            VALUES ($1, '0000', 'DOMICILIO FISCAL', $2, $3, 'SUNAT')
+                            ON CONFLICT (ruc, direccion) DO UPDATE SET
+                                tipo = EXCLUDED.tipo,
+                                ubigeo = COALESCE(NULLIF(EXCLUDED.ubigeo, ''), gre_puntos_llegada_cliente.ubigeo);
+                        `, [ruc, String(dataOpen.ubigeo || '').trim(), dirOpen]);
+                    }
+                }
+            } catch {
+                // Silencioso
+            }
         }
 
         // Si hay token configurado para anexos v2, consultar establecimientos anexos
-        const tokenV2 = process.env.APISNET_TOKEN || '';
         if (tokenV2) {
             try {
                 const ctrl2 = new AbortController();
-                const timer2 = setTimeout(() => ctrl2.abort(), 4500);
+                const timer2 = setTimeout(() => ctrl2.abort(), 5000);
                 const respAnexos = await fetch(`https://api.apis.net.pe/v2/sunat/ruc/anexos?numero=${encodeURIComponent(ruc)}`, {
                     headers: { Authorization: `Bearer ${tokenV2}` },
                     signal: ctrl2.signal
                 });
                 clearTimeout(timer2);
                 if (respAnexos.ok) {
+                    anexosSunatOk = true;
                     const listaAnexos = await respAnexos.json();
-                    const arr = Array.isArray(listaAnexos) ? listaAnexos : (listaAnexos?.anexos || []);
-                    for (const ax of arr) {
-                        const dirAx = [ax.direccion, ax.departamento, ax.provincia, ax.distrito]
+                    const arr = Array.isArray(listaAnexos)
+                        ? listaAnexos
+                        : (listaAnexos?.anexos || listaAnexos?.data || []);
+                    for (let i = 0; i < arr.length; i += 1) {
+                        const ax = arr[i] || {};
+                        const dirAx = [
+                            ax.direccion || ax.domicilio || '',
+                            ax.departamento || '',
+                            ax.provincia || '',
+                            ax.distrito || ''
+                        ]
                             .map((s) => String(s || '').trim())
                             .filter((s) => s && s !== '-')
                             .join(' ');
@@ -1078,9 +1210,9 @@ async function consultarPuntosLlegadaPorRuc(dbPool, rucRaw) {
                                     tipo = EXCLUDED.tipo;
                             `, [
                                 ruc,
-                                String(ax.codigo || 'ANEXO'),
-                                String(ax.tipoEstablecimiento || 'ESTABLECIMIENTO ANEXO'),
-                                String(ax.ubigeo || ''),
+                                String(ax.codigo || `ANX${i + 1}`),
+                                String(ax.tipoEstablecimiento || ax.tipo_establecimiento || ax.tipo || 'ESTABLECIMIENTO ANEXO'),
+                                String(ax.ubigeo || ax.codigo_ubigeo || ''),
                                 dirAx,
                                 String(ax.departamento || ''),
                                 String(ax.provincia || ''),
@@ -1095,7 +1227,17 @@ async function consultarPuntosLlegadaPorRuc(dbPool, rucRaw) {
         }
     }
 
-    return await resultadosExistentes();
+    const puntos = await resultadosExistentes();
+    return {
+        puntos,
+        tiene_token_anexos: Boolean(tokenV2),
+        anexos_sunat_ok: anexosSunatOk
+    };
+}
+
+async function consultarPuntosLlegadaPorRuc(dbPool, rucRaw, options = {}) {
+    const res = await consultarPuntosLlegadaDetallado(dbPool, rucRaw, options);
+    return res.puntos;
 }
 
 /**
@@ -1145,7 +1287,7 @@ async function consultarDatosRucSunat(dbPool, rucRaw) {
         if (data.condicion) condicion = String(data.condicion).trim();
     };
 
-    const tokenV2 = process.env.APISNET_TOKEN || '';
+    const { apisnetToken: tokenV2 } = await obtenerConfigAnexosLocal(dbPool);
     if (tokenV2) {
         try {
             const ctrl = new AbortController();
@@ -1170,6 +1312,20 @@ async function consultarDatosRucSunat(dbPool, rucRaw) {
             });
             clearTimeout(timer);
             if (resp.ok) intentarParsearSunat(await resp.json());
+        } catch {
+            // Intentar respaldo abierto si apis.net.pe falla o devuelve 429
+        }
+    }
+
+    if (!razonSocial) {
+        try {
+            const ctrlOpen = new AbortController();
+            const timerOpen = setTimeout(() => ctrlOpen.abort(), 4500);
+            const respOpen = await fetch(`https://openruc.com/api/ruc/${encodeURIComponent(ruc)}`, {
+                signal: ctrlOpen.signal
+            });
+            clearTimeout(timerOpen);
+            if (respOpen.ok) intentarParsearSunat(await respOpen.json());
         } catch {
             // Silencioso: el usuario igual puede escribir razón social manualmente
         }
@@ -1202,5 +1358,6 @@ module.exports = {
     consultarGreEnNubefact,
     reenviarGreEnNubefact,
     consultarPuntosLlegadaPorRuc,
+    consultarPuntosLlegadaDetallado,
     consultarDatosRucSunat
 };

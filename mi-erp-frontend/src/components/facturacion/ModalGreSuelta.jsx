@@ -4,6 +4,7 @@ import { X, Truck, Plus, Trash2, Loader2 } from 'lucide-react';
 import api from '../../api';
 import SeccionGreFactura from './SeccionGreFactura';
 import SelectorDecreceStock from './SelectorDecreceStock';
+import SelectorProductoBuscador from './SelectorProductoBuscador';
 import { crearEstadoGreInicial, validarFormularioGre } from './greUtils';
 
 const MOTIVOS_GRE = [
@@ -36,7 +37,7 @@ export default function ModalGreSuelta({
   const [decreceStock, setDecreceStock] = useState(false);
   const [idUbicacionStock, setIdUbicacionStock] = useState(() => (ubicaciones[0] ? String(ubicaciones[0].id_ubicacion) : ''));
   const [items, setItems] = useState([
-    { id_producto: '', codigo_bien: '', descripcion: '', codigo_unidad_sunat: 'KGM', unidad_medida: 'Kilogramo', cantidad: 1 }
+    { id_producto: '', es_varios: true, codigo_bien: '', descripcion: '', codigo_unidad_sunat: 'KGM', unidad_medida: 'Kilogramo', cantidad: 1 }
   ]);
   const [pesoBrutoTotal, setPesoBrutoTotal] = useState('1');
   const [greForm, setGreForm] = useState(() => crearEstadoGreInicial(catalogosGre));
@@ -78,21 +79,23 @@ export default function ModalGreSuelta({
     });
   };
 
-  const handleProductoPick = (idx, idProd) => {
-    if (!idProd) {
-      handleItemChange(idx, { id_producto: '' });
+  const handleProductoPick = (idx, prod, esVarios = false) => {
+    if (!prod) {
+      handleItemChange(idx, {
+        id_producto: '',
+        es_varios: true,
+        codigo_bien: 'VARIOS'
+      });
       return;
     }
-    const prod = productos.find((p) => String(p.id_producto) === String(idProd));
-    if (prod) {
-      handleItemChange(idx, {
-        id_producto: String(prod.id_producto),
-        codigo_bien: prod.sku || `PROD-${prod.id_producto}`,
-        descripcion: prod.nombre || '',
-        codigo_unidad_sunat: prod.codigo_unidad_sunat || 'KGM',
-        unidad_medida: prod.unidad_medida || 'Kilogramo'
-      });
-    }
+    handleItemChange(idx, {
+      id_producto: String(prod.id_producto),
+      es_varios: Boolean(esVarios),
+      codigo_bien: prod.sku || `PROD-${prod.id_producto}`,
+      descripcion: esVarios ? '' : (prod.nombre || ''),
+      codigo_unidad_sunat: prod.codigo_unidad || prod.codigo_unidad_sunat || 'KGM',
+      unidad_medida: prod.unidad_medida || 'Kilogramo'
+    });
   };
 
   const handleSubmit = async (e) => {
@@ -127,6 +130,7 @@ export default function ModalGreSuelta({
         peso_bruto_total: Number(pesoBrutoTotal),
         observaciones: observaciones.trim() || String(greForm.observaciones || '').trim(),
         bienes: bienesValidos.map((it, idx) => ({
+          id_producto: it.id_producto ? Number(it.id_producto) : null,
           orden: idx + 1,
           bien_normalizado: Boolean(greForm.bien_normalizado),
           codigo_bien: it.codigo_bien || greForm.codigo_bien || `BIEN-${idx + 1}`,
@@ -315,7 +319,7 @@ export default function ModalGreSuelta({
               <span className="font-bold text-slate-700 uppercase tracking-wider">Bienes a Transportar</span>
               <button
                 type="button"
-                onClick={() => setItems((prev) => [...prev, { id_producto: '', codigo_bien: '', descripcion: '', codigo_unidad_sunat: 'KGM', unidad_medida: 'Kilogramo', cantidad: 1 }])}
+                onClick={() => setItems((prev) => [...prev, { id_producto: '', es_varios: true, codigo_bien: '', descripcion: '', codigo_unidad_sunat: 'KGM', unidad_medida: 'Kilogramo', cantidad: 1 }])}
                 className="inline-flex items-center gap-1 px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-lg font-bold cursor-pointer"
               >
                 <Plus size={13} />
@@ -326,25 +330,22 @@ export default function ModalGreSuelta({
             <div className="space-y-2">
               {items.map((it, idx) => (
                 <div key={idx} className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center bg-slate-50 p-2 rounded-xl border border-slate-200">
-                  <select
-                    value={it.id_producto}
-                    onChange={(e) => handleProductoPick(idx, e.target.value)}
-                    className="sm:col-span-3 p-2 bg-white border border-slate-300 rounded-lg text-xs"
-                  >
-                    <option value="">-- Del catálogo (opcional) --</option>
-                    {productos.map((p) => (
-                      <option key={p.id_producto} value={p.id_producto}>
-                        {p.nombre} ({p.sku})
-                      </option>
-                    ))}
-                  </select>
+                  <div className="sm:col-span-4">
+                    <SelectorProductoBuscador
+                      productos={productos}
+                      value={it.id_producto}
+                      esVarios={Boolean(it.es_varios || !it.id_producto)}
+                      onSelectProducto={(prod, esVar) => handleProductoPick(idx, prod, esVar)}
+                      placeholder="Buscar producto o SKU..."
+                    />
+                  </div>
                   <input
                     type="text"
                     required
                     placeholder="Descripción del bien *"
                     value={it.descripcion}
                     onChange={(e) => handleItemChange(idx, { descripcion: e.target.value })}
-                    className="sm:col-span-4 p-2 bg-white border border-slate-300 rounded-lg text-xs"
+                    className="sm:col-span-3 p-2 bg-white border border-slate-300 rounded-lg text-xs"
                   />
                   <select
                     value={it.codigo_unidad_sunat}

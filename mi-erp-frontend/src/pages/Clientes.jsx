@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { exportarTablaExcel } from '../utils/excelExport';
 import BotonExportarExcel from '../components/BotonExportarExcel';
+import PanelUbicacionesLlegadaRuc from '../components/facturacion/PanelUbicacionesLlegadaRuc';
 
 const COLORES_CARPETA = {
   indigo: { bg: 'bg-indigo-50', border: 'border-indigo-200 hover:border-indigo-400', icon: 'text-indigo-600 bg-indigo-100', badge: 'bg-indigo-100 text-indigo-700' },
@@ -857,6 +858,13 @@ export default function Clientes({ usuario }) {
                   />
                 </div>
               </div>
+
+              {editandoCliente && (
+                <PanelUbicacionesLlegadaRuc
+                  ruc={form.numero_documento}
+                  soloLectura={!puedeEditarClientes}
+                />
+              )}
 
               <div className="flex justify-end space-x-3 pt-4 border-t border-slate-100">
                 <button

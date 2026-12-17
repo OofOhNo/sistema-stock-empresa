@@ -41,3 +41,14 @@ export function parsearCantidadPorUnidad(valor, item) {
   }
   return { valido: true, numero, mensaje: '' };
 }
+
+/**
+ * Detecta si un producto del catálogo corresponde a "Productos Varios" genéricos
+ * para habilitar automáticamente el ingreso manual del nombre comercial a facturar.
+ */
+export function esProductoVariosCatalogo(prodOrNombre) {
+  const nombre = typeof prodOrNombre === 'string'
+    ? prodOrNombre
+    : (prodOrNombre?.nombre || '');
+  return /(productos?\s*varios?|producto\s*no\s*registrado|varios\s*sin\s*registro)/i.test(String(nombre || '').trim());
+}
