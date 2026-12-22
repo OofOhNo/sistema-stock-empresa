@@ -20,6 +20,14 @@ const Usuario = {
                     u.area,
                     u.telefono_whatsapp,
                     COALESCE(u.seccion_facturacion, 'AMBAS') AS seccion_facturacion,
+                    COALESCE(u.facturacion_solo_cliente, false) AS facturacion_solo_cliente,
+                    u.facturacion_filtro_ruc,
+                    u.facturacion_filtro_razon_social,
+                    COALESCE(u.puede_ver_facturas, true) AS puede_ver_facturas,
+                    COALESCE(u.puede_ver_boletas, true) AS puede_ver_boletas,
+                    COALESCE(u.puede_ver_notas_credito, true) AS puede_ver_notas_credito,
+                    COALESCE(u.puede_ver_guias, true) AS puede_ver_guias,
+                    u.puede_ver_crea_sistema,
                     COALESCE(u.activo, true) AS activo,
                     u.creado_en,
                     (SELECT COUNT(*) FROM permisos_celulares_clientes pcc WHERE pcc.id_usuario = u.id_usuario)::int AS total_clientes_autorizados
@@ -67,11 +75,42 @@ const Usuario = {
         area = null,
         seccion_facturacion = null,
         telefono_whatsapp = undefined,
-        id_ubicacion = null
+        id_ubicacion = null,
+        opcionesFacturacion = {}
     ) => {
         try {
             const actualizaTel = telefono_whatsapp !== undefined;
             const telValor = actualizaTel ? (String(telefono_whatsapp || '').trim() || null) : null;
+            const {
+                facturacion_solo_cliente,
+                facturacion_filtro_ruc,
+                facturacion_filtro_razon_social,
+                puede_ver_facturas,
+                puede_ver_boletas,
+                puede_ver_notas_credito,
+                puede_ver_guias,
+                puede_ver_crea_sistema
+            } = opcionesFacturacion || {};
+
+            const actualizaRuc = facturacion_filtro_ruc !== undefined;
+            const rucValor = actualizaRuc
+                ? (String(facturacion_filtro_ruc || '').replace(/[^0-9]/g, '').trim() || null)
+                : null;
+            const actualizaRazon = facturacion_filtro_razon_social !== undefined;
+            const razonValor = actualizaRazon
+                ? (String(facturacion_filtro_razon_social || '').trim().replace(/\s+/g, ' ') || null)
+                : null;
+            const actualizaCreaSistema = puede_ver_crea_sistema !== undefined;
+            const creaSistemaValor = actualizaCreaSistema
+                ? (puede_ver_crea_sistema === null ? null : Boolean(puede_ver_crea_sistema))
+                : null;
+
+            const seccionNorm = seccion_facturacion !== undefined && seccion_facturacion !== null && seccion_facturacion !== ''
+                ? (['AMBAS', 'PEDIDOS', 'MANUAL', 'CONSULTA'].includes(String(seccion_facturacion).toUpperCase())
+                    ? String(seccion_facturacion).toUpperCase()
+                    : null)
+                : null;
+
             const query = `
                 UPDATE usuarios u
                 SET 
@@ -79,19 +118,46 @@ const Usuario = {
                     area = COALESCE($2, u.area),
                     seccion_facturacion = COALESCE($3, u.seccion_facturacion),
                     telefono_whatsapp = CASE WHEN $4::boolean THEN $5::varchar ELSE u.telefono_whatsapp END,
-                    id_ubicacion = COALESCE($6::int, u.id_ubicacion)
+                    id_ubicacion = COALESCE($6::int, u.id_ubicacion),
+                    facturacion_solo_cliente = COALESCE($8::boolean, u.facturacion_solo_cliente),
+                    facturacion_filtro_ruc = CASE WHEN $9::boolean THEN $10::varchar ELSE u.facturacion_filtro_ruc END,
+                    facturacion_filtro_razon_social = CASE WHEN $11::boolean THEN $12::varchar ELSE u.facturacion_filtro_razon_social END,
+                    puede_ver_facturas = COALESCE($13::boolean, u.puede_ver_facturas),
+                    puede_ver_boletas = COALESCE($14::boolean, u.puede_ver_boletas),
+                    puede_ver_notas_credito = COALESCE($15::boolean, u.puede_ver_notas_credito),
+                    puede_ver_guias = COALESCE($16::boolean, u.puede_ver_guias),
+                    puede_ver_crea_sistema = CASE WHEN $17::boolean THEN $18::boolean ELSE u.puede_ver_crea_sistema END
                 WHERE u.id_usuario = $7::int
-                RETURNING u.id_usuario, u.nombre_completo, u.email, u.rol_id, u.id_ubicacion, u.area, u.puede_ver_celulares, u.seccion_facturacion, u.telefono_whatsapp,
+                RETURNING u.id_usuario, u.nombre_completo, u.email, u.rol_id, u.id_ubicacion, u.area, u.puede_ver_celulares,
+                          u.seccion_facturacion, u.telefono_whatsapp,
+                          COALESCE(u.facturacion_solo_cliente, false) AS facturacion_solo_cliente,
+                          u.facturacion_filtro_ruc, u.facturacion_filtro_razon_social,
+                          COALESCE(u.puede_ver_facturas, true) AS puede_ver_facturas,
+                          COALESCE(u.puede_ver_boletas, true) AS puede_ver_boletas,
+                          COALESCE(u.puede_ver_notas_credito, true) AS puede_ver_notas_credito,
+                          COALESCE(u.puede_ver_guias, true) AS puede_ver_guias,
+                          u.puede_ver_crea_sistema,
                           (SELECT nombre FROM ubicaciones WHERE id_ubicacion = u.id_ubicacion) AS nombre_ubicacion;
             `;
             const res = await pool.query(query, [
                 puede_ver_celulares === undefined ? null : puede_ver_celulares,
                 area === undefined ? null : area,
-                seccion_facturacion === undefined ? null : seccion_facturacion,
+                seccionNorm,
                 actualizaTel,
                 telValor,
                 id_ubicacion ? Number(id_ubicacion) : null,
-                id_usuario
+                id_usuario,
+                facturacion_solo_cliente === undefined ? null : Boolean(facturacion_solo_cliente),
+                actualizaRuc,
+                rucValor,
+                actualizaRazon,
+                razonValor,
+                puede_ver_facturas === undefined ? null : Boolean(puede_ver_facturas),
+                puede_ver_boletas === undefined ? null : Boolean(puede_ver_boletas),
+                puede_ver_notas_credito === undefined ? null : Boolean(puede_ver_notas_credito),
+                puede_ver_guias === undefined ? null : Boolean(puede_ver_guias),
+                actualizaCreaSistema,
+                creaSistemaValor
             ]);
             return res.rows[0];
         } catch (error) {
@@ -389,16 +455,50 @@ const Usuario = {
         return rows[0] || null;
     },
 
-    crearUsuario: async ({ nombre_completo, email, password_hash, rol_id, id_ubicacion, area, puede_ver_celulares, seccion_facturacion = 'AMBAS', telefono_whatsapp = null }) => {
+    crearUsuario: async ({
+        nombre_completo,
+        email,
+        password_hash,
+        rol_id,
+        id_ubicacion,
+        area,
+        puede_ver_celulares,
+        seccion_facturacion = 'AMBAS',
+        telefono_whatsapp = null,
+        facturacion_solo_cliente = false,
+        facturacion_filtro_ruc = null,
+        facturacion_filtro_razon_social = null,
+        puede_ver_facturas = true,
+        puede_ver_boletas = true,
+        puede_ver_notas_credito = true,
+        puede_ver_guias = true,
+        puede_ver_crea_sistema = null
+    }) => {
         try {
             const telLimpio = telefono_whatsapp ? String(telefono_whatsapp).trim() : null;
+            const rucLimpio = facturacion_filtro_ruc
+                ? (String(facturacion_filtro_ruc).replace(/[^0-9]/g, '').trim() || null)
+                : null;
+            const razonLimpia = facturacion_filtro_razon_social
+                ? (String(facturacion_filtro_razon_social).trim().replace(/\s+/g, ' ') || null)
+                : null;
+            const creaSistemaFinal = puede_ver_crea_sistema === true
+                ? true
+                : puede_ver_crea_sistema === false ? false : null;
+
             const query = `
                 INSERT INTO usuarios (
                     nombre_completo, email, password_hash, rol_id, id_ubicacion, 
-                    area, puede_ver_celulares, seccion_facturacion, telefono_whatsapp, activo
+                    area, puede_ver_celulares, seccion_facturacion, telefono_whatsapp,
+                    facturacion_solo_cliente, facturacion_filtro_ruc, facturacion_filtro_razon_social,
+                    puede_ver_facturas, puede_ver_boletas, puede_ver_notas_credito, puede_ver_guias,
+                    puede_ver_crea_sistema, activo
                 )
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, true)
-                RETURNING id_usuario, nombre_completo, email, rol_id, id_ubicacion, area, puede_ver_celulares, seccion_facturacion, telefono_whatsapp, activo, creado_en;
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, true)
+                RETURNING id_usuario, nombre_completo, email, rol_id, id_ubicacion, area, puede_ver_celulares,
+                          seccion_facturacion, telefono_whatsapp, facturacion_solo_cliente, facturacion_filtro_ruc,
+                          facturacion_filtro_razon_social, puede_ver_facturas, puede_ver_boletas,
+                          puede_ver_notas_credito, puede_ver_guias, puede_ver_crea_sistema, activo, creado_en;
             `;
             const res = await pool.query(query, [
                 nombre_completo,
@@ -408,8 +508,18 @@ const Usuario = {
                 id_ubicacion,
                 area || 'ADMINISTRACION',
                 puede_ver_celulares === true,
-                ['AMBAS', 'PEDIDOS', 'MANUAL'].includes(String(seccion_facturacion).toUpperCase()) ? String(seccion_facturacion).toUpperCase() : 'AMBAS',
-                telLimpio || null
+                ['AMBAS', 'PEDIDOS', 'MANUAL', 'CONSULTA'].includes(String(seccion_facturacion).toUpperCase())
+                    ? String(seccion_facturacion).toUpperCase()
+                    : 'AMBAS',
+                telLimpio || null,
+                Boolean(facturacion_solo_cliente),
+                rucLimpio,
+                razonLimpia,
+                puede_ver_facturas !== false,
+                puede_ver_boletas !== false,
+                puede_ver_notas_credito !== false,
+                puede_ver_guias !== false,
+                creaSistemaFinal
             ]);
             return res.rows[0];
         } catch (error) {

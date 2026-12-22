@@ -12,6 +12,7 @@ const MODULOS_CANONICOS = [
     'usuarios',
     'errores',
     'mensajes',
+    'crea_tu_sistema',
 ];
 
 const SET_MODULOS_CANONICOS = new Set(MODULOS_CANONICOS);

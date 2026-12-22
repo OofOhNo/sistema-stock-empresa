@@ -11,7 +11,7 @@ const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '12h';
 const MODULOS_TODOS = [
     'stock', 'pedidos', 'usuarios', 'facturacion', 'reuniones',
     'productos', 'ubicaciones', 'clientes', 'calidad', 'errores',
-    'organizacion', 'mensajes', 'calendario_pagos'
+    'organizacion', 'mensajes', 'calendario_pagos', 'crea_tu_sistema'
 ];
 
 function parsearDominiosCorporativos(texto = '') {
@@ -72,7 +72,21 @@ async function construirPayloadUsuario(usuario, loginAtMs = Date.now()) {
         MODULOS_TODOS.forEach(mod => {
             permisosMap[mod] = { puede_ver: true, puede_editar: true };
         });
+    } else if (usuario.puede_ver_crea_sistema === true) {
+        permisosMap.crea_tu_sistema = { puede_ver: true, puede_editar: false };
+    } else if (usuario.puede_ver_crea_sistema === false) {
+        permisosMap.crea_tu_sistema = { puede_ver: false, puede_editar: false };
     }
+
+    const esAdminRol = usuario.nombre_rol === 'Admin Central';
+    const facturacionSoloCliente = esAdminRol ? false : Boolean(usuario.facturacion_solo_cliente);
+    const puedeVerFacturas = esAdminRol ? true : usuario.puede_ver_facturas !== false;
+    const puedeVerBoletas = esAdminRol ? true : usuario.puede_ver_boletas !== false;
+    const puedeVerNotasCredito = esAdminRol ? true : usuario.puede_ver_notas_credito !== false;
+    const puedeVerGuias = esAdminRol ? true : usuario.puede_ver_guias !== false;
+    const puedeVerCreaSistemaOverride =
+        usuario.puede_ver_crea_sistema === true ? true
+            : usuario.puede_ver_crea_sistema === false ? false : null;
 
     return {
         datosToken: {
@@ -101,6 +115,14 @@ async function construirPayloadUsuario(usuario, loginAtMs = Date.now()) {
             nivel_jerarquia: nivelJerarquia,
             area: area,
             seccion_facturacion: usuario.seccion_facturacion || 'AMBAS',
+            facturacion_solo_cliente: facturacionSoloCliente,
+            facturacion_filtro_ruc: usuario.facturacion_filtro_ruc || '',
+            facturacion_filtro_razon_social: usuario.facturacion_filtro_razon_social || '',
+            puede_ver_facturas: puedeVerFacturas,
+            puede_ver_boletas: puedeVerBoletas,
+            puede_ver_notas_credito: puedeVerNotasCredito,
+            puede_ver_guias: puedeVerGuias,
+            puede_ver_crea_sistema: puedeVerCreaSistemaOverride,
             telefono_whatsapp: usuario.telefono_whatsapp || null,
             duracion_sesion_minutos: duracionMin,
             login_at: loginAtMs,

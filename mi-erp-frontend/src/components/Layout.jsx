@@ -4,7 +4,7 @@ import {
   LayoutDashboard, Package, ShoppingCart, FileText, Calendar, CalendarDays,
   LogOut, Users, MapPin, Building2, Search, Menu,
   ShieldCheck, X, Loader2, ArrowRight, Bug, MessageSquare,
-  KeyRound, ChevronDown, Eye, EyeOff, CheckCircle2, AlertCircle, Tag
+  KeyRound, ChevronDown, Eye, EyeOff, CheckCircle2, AlertCircle, Tag, Sparkles
 } from 'lucide-react';
 import api from '../api';
 import ImpresoraSegundoPlano from './facturacion/ImpresoraSegundoPlano';
@@ -64,6 +64,9 @@ export default function Layout({ usuario, cerrarSesion, vistaActual, setVistaAct
   const puedeEditarUsuarios = esAdminCentral || usuario?.permisos?.usuarios?.puede_editar === true;
   const puedeVerUsuarios = puedeEditarUsuarios || usuario?.permisos?.usuarios?.puede_ver === true;
   const puedeVerFacturacion = tienePermisoVer('facturacion');
+  const puedeVerVencidas =
+    puedeVerFacturacion &&
+    (esAdminCentral || usuario?.puede_ver_facturas !== false || usuario?.puede_ver_boletas !== false);
   const puedeVerErrores =
     esAdminCentral ||
     usuario?.permisos?.errores?.puede_ver === true ||
@@ -88,7 +91,7 @@ export default function Layout({ usuario, cerrarSesion, vistaActual, setVistaAct
       setPendientesRecuperacion(0);
     }
 
-    if (puedeVerFacturacion) {
+    if (puedeVerVencidas) {
       api.get('/facturacion/vencidas')
         .then(res => {
           const total = Number(res.data?.total ?? res.data?.vencidas?.length ?? 0);
@@ -117,7 +120,7 @@ export default function Layout({ usuario, cerrarSesion, vistaActual, setVistaAct
     } else {
       setPendientesErrores(0);
     }
-  }, [puedeUsarMensajes, puedeEditarUsuarios, puedeVerFacturacion, puedeVerErrores]);
+  }, [puedeUsarMensajes, puedeEditarUsuarios, puedeVerVencidas, puedeVerErrores]);
 
   useEffect(() => {
     let alive = true;
@@ -298,6 +301,13 @@ export default function Layout({ usuario, cerrarSesion, vistaActual, setVistaAct
       visible: puedeVerErrores,
       badge: pendientesErrores,
       badgeColor: 'bg-red-500 text-white'
+    },
+    {
+      id: 'crea_tu_sistema',
+      nombre: 'Crea tu propio sistema',
+      icono: <Sparkles size={20} className="text-[#00B4D8]" />,
+      visible: tienePermisoVer('crea_tu_sistema'),
+      destacado: true
     }
   ];
 
@@ -408,8 +418,12 @@ export default function Layout({ usuario, cerrarSesion, vistaActual, setVistaAct
               }}
               className={`w-full flex items-center justify-between px-4 py-3 lg:py-2.5 rounded-xl transition-all cursor-pointer ${
                 vistaActual === item.id
-                  ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-600/20'
-                  : 'hover:bg-slate-800 hover:text-white'
+                  ? item.destacado
+                    ? 'bg-gradient-to-r from-[#0F2557] to-[#1D63ED] text-white shadow-lg shadow-[#1D63ED]/30 border border-[#00B4D8]/60'
+                    : 'bg-indigo-600 text-white shadow-lg shadow-indigo-600/20'
+                  : item.destacado
+                    ? 'bg-gradient-to-r from-[#0F2557] to-[#1D63ED]/35 text-sky-100 border border-[#00B4D8]/40 hover:from-[#1D63ED]/60 hover:to-[#00B4D8]/30'
+                    : 'hover:bg-slate-800 hover:text-white'
               }`}
             >
               <div className="flex items-center space-x-3 truncate">

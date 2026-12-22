@@ -1,4 +1,5 @@
 const pool = require('../config/db');
+const { agregarFiltrosComprobanteSQL } = require('../utils/facturacionAcceso');
 
 const mesesMap = {
     enero: 1, ene: 1,
@@ -83,19 +84,38 @@ const busquedaController = {
 
         const parsed = parsearParametrosBusqueda(q);
         const { cliente, dia, mes, anio, terminoLibre } = parsed;
-        const puedeVerTodas = req.usuario?.nombre_rol === 'Admin Central' || req.usuario?.puede_ver_otras_ubicaciones === true;
+        const esAdmin = req.usuario?.nombre_rol === 'Admin Central';
+        const puedeVerTodas = esAdmin || req.usuario?.puede_ver_otras_ubicaciones === true;
         const idUbicacionUsuario = req.usuario?.id_ubicacion;
 
         try {
+            let puedeBuscarFacturacion = esAdmin;
+            let puedeBuscarPedidos = esAdmin;
+            if (!esAdmin && req.usuario?.rol_id) {
+                const resPerm = await pool.query(`
+                    SELECT p.modulo, rp.puede_ver, rp.puede_editar
+                    FROM roles_permisos rp
+                    JOIN permisos p ON rp.permiso_id = p.id
+                    WHERE rp.rol_id = $1::int AND p.modulo IN ('facturacion', 'pedidos')
+                `, [req.usuario.rol_id]);
+                for (const row of resPerm.rows) {
+                    if (row.modulo === 'facturacion') puedeBuscarFacturacion = Boolean(row.puede_ver || row.puede_editar);
+                    if (row.modulo === 'pedidos') puedeBuscarPedidos = Boolean(row.puede_ver || row.puede_editar);
+                }
+            }
+
             // --- 1. BÚSQUEDA DE COMPROBANTES (FACTURAS/BOLETAS) ---
             const whereComprobantes = [];
             const paramsComp = [];
-            let pIdxComp = 1;
 
-            if (!puedeVerTodas && idUbicacionUsuario) {
-                whereComprobantes.push(`COALESCE(c.id_ubicacion, p.id_ubicacion) = $${pIdxComp++}`);
-                paramsComp.push(idUbicacionUsuario);
+            const polFact = agregarFiltrosComprobanteSQL(req.usuario, {
+                params: paramsComp,
+                conds: whereComprobantes
+            });
+            if (!puedeBuscarFacturacion) {
+                whereComprobantes.push('1 = 0');
             }
+            let pIdxComp = paramsComp.length + 1;
             if (dia) {
                 whereComprobantes.push(`EXTRACT(DAY FROM c.fecha_emision) = $${pIdxComp++}`);
                 paramsComp.push(dia);
@@ -163,7 +183,23 @@ const busquedaController = {
             const paramsPed = [];
             let pIdxPed = 1;
 
-            if (!puedeVerTodas && idUbicacionUsuario) {
+            if (!puedeBuscarPedidos) {
+                wherePedidos.push('1 = 0');
+            } else if (polFact.soloCliente) {
+                const matchPedCliente = [];
+                if (polFact.filtroRuc) {
+                    paramsPed.push(polFact.filtroRuc);
+                    matchPedCliente.push(`REGEXP_REPLACE(COALESCE(cl.numero_documento, ''), '[^0-9]', '', 'g') = $${pIdxPed++}`);
+                }
+                if (polFact.filtroRazonSocial) {
+                    paramsPed.push(polFact.filtroRazonSocial);
+                    const idxRazon = pIdxPed++;
+                    matchPedCliente.push(
+                        `(LOWER(REGEXP_REPLACE(TRIM(COALESCE(cl.razon_social_o_nombre, '')), '\\s+', ' ', 'g')) = $${idxRazon} OR LOWER(REGEXP_REPLACE(TRIM(COALESCE(cl.nombre_comercial, '')), '\\s+', ' ', 'g')) = $${idxRazon})`
+                    );
+                }
+                wherePedidos.push(matchPedCliente.length > 0 ? `(${matchPedCliente.join(' OR ')})` : '1 = 0');
+            } else if (!puedeVerTodas && idUbicacionUsuario) {
                 wherePedidos.push(`p.id_ubicacion = $${pIdxPed++}`);
                 paramsPed.push(idUbicacionUsuario);
             }

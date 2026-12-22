@@ -236,13 +236,30 @@ const usuarioController = {
 
     actualizarConfiguracion: async (req, res) => {
         const { id_usuario } = req.params;
-        const { puede_ver_celulares, area, seccion_facturacion, telefono_whatsapp, id_ubicacion } = req.body;
+        const {
+            puede_ver_celulares,
+            area,
+            seccion_facturacion,
+            telefono_whatsapp,
+            id_ubicacion,
+            facturacion_solo_cliente,
+            facturacion_filtro_ruc,
+            facturacion_filtro_razon_social,
+            puede_ver_facturas,
+            puede_ver_boletas,
+            puede_ver_notas_credito,
+            puede_ver_guias,
+            puede_ver_crea_sistema
+        } = req.body;
         const solicitante = req.usuario;
         const esAdminCentral = solicitante?.nombre_rol === 'Admin Central';
 
         try {
             const resPrev = await pool.query(`
                 SELECT u.id_usuario, u.nombre_completo, u.id_ubicacion, u.area, u.seccion_facturacion,
+                       u.facturacion_solo_cliente, u.facturacion_filtro_ruc, u.facturacion_filtro_razon_social,
+                       u.puede_ver_facturas, u.puede_ver_boletas, u.puede_ver_notas_credito, u.puede_ver_guias,
+                       u.puede_ver_crea_sistema,
                        r.nombre AS nombre_rol, ub.nombre AS nombre_ubicacion
                 FROM usuarios u
                 LEFT JOIN roles r ON u.rol_id = r.id_rol
@@ -294,7 +311,17 @@ const usuarioController = {
                 areaFinal,
                 seccion_facturacion,
                 telefono_whatsapp,
-                idUbicacionFinal
+                idUbicacionFinal,
+                {
+                    facturacion_solo_cliente,
+                    facturacion_filtro_ruc,
+                    facturacion_filtro_razon_social,
+                    puede_ver_facturas,
+                    puede_ver_boletas,
+                    puede_ver_notas_credito,
+                    puede_ver_guias,
+                    puede_ver_crea_sistema
+                }
             );
 
             invalidarCacheSesionUsuario(id_usuario);
@@ -317,8 +344,30 @@ const usuarioController = {
                     'ACTUALIZAR_CONFIGURACION_USUARIO',
                     'usuarios',
                     Number(id_usuario),
-                    { area: usuarioAnterior.area, seccion_facturacion: usuarioAnterior.seccion_facturacion },
-                    { area: actualizado.area, seccion_facturacion: actualizado.seccion_facturacion }
+                    {
+                        area: usuarioAnterior.area,
+                        seccion_facturacion: usuarioAnterior.seccion_facturacion,
+                        facturacion_solo_cliente: usuarioAnterior.facturacion_solo_cliente,
+                        facturacion_filtro_ruc: usuarioAnterior.facturacion_filtro_ruc,
+                        facturacion_filtro_razon_social: usuarioAnterior.facturacion_filtro_razon_social,
+                        puede_ver_facturas: usuarioAnterior.puede_ver_facturas,
+                        puede_ver_boletas: usuarioAnterior.puede_ver_boletas,
+                        puede_ver_notas_credito: usuarioAnterior.puede_ver_notas_credito,
+                        puede_ver_guias: usuarioAnterior.puede_ver_guias,
+                        puede_ver_crea_sistema: usuarioAnterior.puede_ver_crea_sistema
+                    },
+                    {
+                        area: actualizado.area,
+                        seccion_facturacion: actualizado.seccion_facturacion,
+                        facturacion_solo_cliente: actualizado.facturacion_solo_cliente,
+                        facturacion_filtro_ruc: actualizado.facturacion_filtro_ruc,
+                        facturacion_filtro_razon_social: actualizado.facturacion_filtro_razon_social,
+                        puede_ver_facturas: actualizado.puede_ver_facturas,
+                        puede_ver_boletas: actualizado.puede_ver_boletas,
+                        puede_ver_notas_credito: actualizado.puede_ver_notas_credito,
+                        puede_ver_guias: actualizado.puede_ver_guias,
+                        puede_ver_crea_sistema: actualizado.puede_ver_crea_sistema
+                    }
                 );
             }
 
@@ -653,7 +702,24 @@ const usuarioController = {
     },
 
     crearUsuario: async (req, res) => {
-        const { nombre_completo, email, password, id_ubicacion, area, puede_ver_celulares, seccion_facturacion, telefono_whatsapp } = req.body;
+        const {
+            nombre_completo,
+            email,
+            password,
+            id_ubicacion,
+            area,
+            puede_ver_celulares,
+            seccion_facturacion,
+            telefono_whatsapp,
+            facturacion_solo_cliente,
+            facturacion_filtro_ruc,
+            facturacion_filtro_razon_social,
+            puede_ver_facturas,
+            puede_ver_boletas,
+            puede_ver_notas_credito,
+            puede_ver_guias,
+            puede_ver_crea_sistema
+        } = req.body;
         const rol_id = req.body.rol_id ?? req.body.id_rol;
         const usuarioSolicitante = req.usuario;
         const esAdminCentral = usuarioSolicitante.nombre_rol === 'Admin Central';
@@ -706,7 +772,17 @@ const usuarioController = {
                 area: area || 'ADMINISTRACION',
                 puede_ver_celulares: puede_ver_celulares === true,
                 seccion_facturacion: seccion_facturacion || 'AMBAS',
-                telefono_whatsapp: telefono_whatsapp || null
+                telefono_whatsapp: telefono_whatsapp || null,
+                facturacion_solo_cliente: Boolean(facturacion_solo_cliente),
+                facturacion_filtro_ruc: facturacion_filtro_ruc || null,
+                facturacion_filtro_razon_social: facturacion_filtro_razon_social || null,
+                puede_ver_facturas: puede_ver_facturas !== false,
+                puede_ver_boletas: puede_ver_boletas !== false,
+                puede_ver_notas_credito: puede_ver_notas_credito !== false,
+                puede_ver_guias: puede_ver_guias !== false,
+                puede_ver_crea_sistema:
+                    puede_ver_crea_sistema === true ? true
+                        : puede_ver_crea_sistema === false ? false : null
             });
 
             await registrarAuditoria(

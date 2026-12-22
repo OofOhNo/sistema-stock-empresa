@@ -16,6 +16,7 @@ import Errores from './pages/Errores';
 import Organizacion from './pages/Organizacion';
 import Mensajes from './pages/Mensajes';
 import CalendarioPagos from './pages/CalendarioPagos';
+import CreaTuSistema from './pages/CreaTuSistema';
 import api from './api';
 import toast, { Toaster } from 'react-hot-toast';
 
@@ -183,6 +184,8 @@ export default function App() {
         return <Ubicaciones usuario={usuario} onPermisosActualizados={sincronizarPerfil} />;
       case 'mensajes':
         return <Mensajes usuario={usuario} />;
+      case 'crea_tu_sistema':
+        return <CreaTuSistema usuario={usuario} setVistaActual={cambiarVista} />;
       default:
         return <Dashboard usuario={usuario} setVistaActual={cambiarVista} />;
     }

@@ -13,8 +13,12 @@ export default function ImpresoraSegundoPlano({ usuario }) {
   const procesandoRef = useRef(false);
   const iframeRef = useRef(null);
 
+  const esAdmin = usuario?.rol === 'Admin Central';
   const puedeFacturar =
-    usuario?.rol === 'Admin Central' || usuario?.permisos?.facturacion?.puede_ver === true;
+    esAdmin ||
+    (usuario?.permisos?.facturacion?.puede_ver === true &&
+      !usuario?.facturacion_solo_cliente &&
+      usuario?.puede_ver_boletas !== false);
 
   useEffect(() => {
     if (!puedeFacturar) return;

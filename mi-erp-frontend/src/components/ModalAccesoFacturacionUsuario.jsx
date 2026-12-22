@@ -1,0 +1,381 @@
+import { useEffect, useState } from 'react';
+import {
+  X, ShieldCheck, Building2, FileText, Receipt, FileMinus2, Truck,
+  Sparkles, Loader2, AlertTriangle, Check
+} from 'lucide-react';
+import toast from 'react-hot-toast';
+import api from '../api';
+
+export default function ModalAccesoFacturacionUsuario({
+  usuario,
+  onClose,
+  onGuardado
+}) {
+  const [clientes, setClientes] = useState([]);
+  const [cargandoClientes, setCargandoClientes] = useState(true);
+  const [guardando, setGuardando] = useState(false);
+
+  const [seccionFacturacion, setSeccionFacturacion] = useState(() => usuario?.seccion_facturacion || 'AMBAS');
+  const [soloCliente, setSoloCliente] = useState(() => Boolean(usuario?.facturacion_solo_cliente));
+  const [filtroRuc, setFiltroRuc] = useState(() => usuario?.facturacion_filtro_ruc || '');
+  const [filtroRazon, setFiltroRazon] = useState(() => usuario?.facturacion_filtro_razon_social || '');
+  const [puedeVerFacturas, setPuedeVerFacturas] = useState(() => usuario?.puede_ver_facturas !== false);
+  const [puedeVerBoletas, setPuedeVerBoletas] = useState(() => usuario?.puede_ver_boletas !== false);
+  const [puedeVerNotasCredito, setPuedeVerNotasCredito] = useState(() => usuario?.puede_ver_notas_credito !== false);
+  const [puedeVerGuias, setPuedeVerGuias] = useState(() => usuario?.puede_ver_guias !== false);
+  const [puedeVerCreaSistema, setPuedeVerCreaSistema] = useState(() => {
+    if (usuario?.puede_ver_crea_sistema === true) return 'SI';
+    if (usuario?.puede_ver_crea_sistema === false) return 'NO';
+    return 'ROL';
+  });
+
+  useEffect(() => {
+    let alive = true;
+    api.get('/clientes')
+      .then((res) => {
+        if (!alive) return;
+        const lista = res.data?.clientes || res.data?.datos || (Array.isArray(res.data) ? res.data : []);
+        setClientes(lista);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (alive) setCargandoClientes(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  if (!usuario) return null;
+
+  const esCuentaAdmin = usuario.nombre_rol === 'Admin Central' || usuario.rol === 'Admin Central';
+
+  const aplicarClienteSeleccionado = (idCliente) => {
+    const cli = clientes.find((c) => String(c.id_cliente) === String(idCliente));
+    if (!cli) return;
+    setFiltroRuc(cli.numero_documento || '');
+    setFiltroRazon(cli.razon_social_o_nombre || cli.nombre_comercial || '');
+    if (!soloCliente) setSoloCliente(true);
+    if (seccionFacturacion === 'AMBAS' || seccionFacturacion === 'PEDIDOS' || seccionFacturacion === 'MANUAL') {
+      setSeccionFacturacion('CONSULTA');
+    }
+  };
+
+  const handleToggleSoloCliente = (activo) => {
+    setSoloCliente(activo);
+    if (activo && seccionFacturacion === 'AMBAS') {
+      setSeccionFacturacion('CONSULTA');
+    }
+  };
+
+  const handleGuardar = async (e) => {
+    e.preventDefault();
+    if (soloCliente && !filtroRuc.trim() && !filtroRazon.trim()) {
+      toast('Aviso: dejaste RUC y Razón Social vacíos; este usuario no verá ningún documento hasta que completes al menos uno.', {
+        icon: '⚠️'
+      });
+    }
+
+    setGuardando(true);
+    try {
+      const payload = {
+        seccion_facturacion: seccionFacturacion,
+        facturacion_solo_cliente: esCuentaAdmin ? false : soloCliente,
+        facturacion_filtro_ruc: filtroRuc.trim() || null,
+        facturacion_filtro_razon_social: filtroRazon.trim() || null,
+        puede_ver_facturas: esCuentaAdmin ? true : puedeVerFacturas,
+        puede_ver_boletas: esCuentaAdmin ? true : puedeVerBoletas,
+        puede_ver_notas_credito: esCuentaAdmin ? true : puedeVerNotasCredito,
+        puede_ver_guias: esCuentaAdmin ? true : puedeVerGuias,
+        puede_ver_crea_sistema:
+          puedeVerCreaSistema === 'SI' ? true
+            : puedeVerCreaSistema === 'NO' ? false : null
+      };
+
+      const res = await api.put(`/usuarios/${usuario.id_usuario}/configuracion`, payload);
+      toast.success(res.data?.mensaje || `Permisos de facturación actualizados para ${usuario.nombre_completo}.`);
+      onGuardado?.(res.data?.usuario);
+      onClose?.();
+    } catch (err) {
+      toast.error(err.response?.data?.mensaje || 'No se pudo guardar la configuración.');
+    } finally {
+      setGuardando(false);
+    }
+  };
+
+  const docOptions = [
+    {
+      id: 'facturas',
+      label: 'Facturas (01)',
+      desc: 'Comprobantes electrónicos Serie F',
+      icon: FileText,
+      checked: esCuentaAdmin ? true : puedeVerFacturas,
+      onChange: () => setPuedeVerFacturas((v) => !v)
+    },
+    {
+      id: 'boletas',
+      label: 'Boletas (03)',
+      desc: 'Boletas de venta y boletas automáticas',
+      icon: Receipt,
+      checked: esCuentaAdmin ? true : puedeVerBoletas,
+      onChange: () => setPuedeVerBoletas((v) => !v)
+    },
+    {
+      id: 'nc',
+      label: 'Notas de Crédito (07)',
+      desc: 'Anulaciones y ajustes Serie FC / BC',
+      icon: FileMinus2,
+      checked: esCuentaAdmin ? true : puedeVerNotasCredito,
+      onChange: () => setPuedeVerNotasCredito((v) => !v)
+    },
+    {
+      id: 'guias',
+      label: 'Guías de Remisión (GRE)',
+      desc: 'Guías remitente / transportista Serie T',
+      icon: Truck,
+      checked: esCuentaAdmin ? true : puedeVerGuias,
+      onChange: () => setPuedeVerGuias((v) => !v)
+    }
+  ];
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+      onClick={onClose}
+    >
+      <div
+        className="bg-white rounded-3xl max-w-2xl w-full shadow-2xl border border-slate-200 overflow-hidden max-h-[92vh] flex flex-col"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="px-6 py-4 bg-blue-950 text-white flex items-center justify-between shrink-0">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <ShieldCheck className="w-5 h-5 text-sky-400 shrink-0" />
+            <div className="min-w-0">
+              <h3 className="font-bold text-base truncate">
+                Acceso en Facturación y Promoción
+              </h3>
+              <p className="text-xs text-slate-300 truncate">
+                {usuario.nombre_completo} · {usuario.nombre_rol || 'Usuario'}
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-1.5 text-slate-400 hover:text-white rounded-lg cursor-pointer"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <form onSubmit={handleGuardar} className="p-6 space-y-5 overflow-y-auto text-xs">
+          {esCuentaAdmin && (
+            <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-900 font-semibold">
+              Las cuentas con rol <strong>Admin Central</strong> siempre tienen acceso completo a todos los comprobantes y guías. Solo puedes ajustar la visibilidad individual de &ldquo;Crea tu propio sistema&rdquo;.
+            </div>
+          )}
+
+          {/* 1. Sección de Facturación */}
+          <div className="space-y-1.5">
+            <label className="block font-bold text-slate-700 uppercase tracking-wider">
+              Modo de uso en Facturación
+            </label>
+            <select
+              disabled={esCuentaAdmin || guardando}
+              value={seccionFacturacion}
+              onChange={(e) => setSeccionFacturacion(e.target.value)}
+              className="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl font-semibold text-slate-800 disabled:bg-slate-100"
+            >
+              <option value="AMBAS">Ambas (Facturación por Pedidos y Manual)</option>
+              <option value="PEDIDOS">Solo Facturación por Pedidos</option>
+              <option value="MANUAL">Solo Facturación Manual</option>
+              <option value="CONSULTA">Solo Consulta (ver y descargar documentos, sin emitir)</option>
+            </select>
+          </div>
+
+          {/* 2. Restricción exclusiva por Cliente (RUC / Razón Social) */}
+          <div className="p-4 rounded-2xl border border-indigo-200 bg-indigo-50/40 space-y-3">
+            <label className={`flex items-start gap-3 ${esCuentaAdmin ? 'opacity-60' : 'cursor-pointer'}`}>
+              <input
+                type="checkbox"
+                disabled={esCuentaAdmin || guardando}
+                checked={esCuentaAdmin ? false : soloCliente}
+                onChange={(e) => handleToggleSoloCliente(e.target.checked)}
+                className="mt-0.5 w-4 h-4 accent-indigo-600 rounded"
+              />
+              <div>
+                <span className="font-bold text-blue-950 text-sm flex items-center gap-1.5">
+                  <Building2 size={15} className="text-indigo-600" />
+                  <span>Restringir solo a facturas y documentos de su empresa (Usuario Cliente)</span>
+                </span>
+                <p className="text-slate-600 mt-0.5">
+                  Si se activa, este usuario <strong>no verá comprobantes de otros clientes</strong>; únicamente los que coincidan con el RUC o la Razón Social indicados abajo (validado en servidor).
+                </p>
+              </div>
+            </label>
+
+            {soloCliente && !esCuentaAdmin && (
+              <div className="space-y-3 pt-2 border-t border-indigo-200/70">
+                <div>
+                  <label className="block font-bold text-indigo-950 mb-1">
+                    Autocompletar desde cliente registrado (opcional)
+                  </label>
+                  <select
+                    disabled={cargandoClientes || guardando}
+                    defaultValue=""
+                    onChange={(e) => {
+                      if (e.target.value) aplicarClienteSeleccionado(e.target.value);
+                    }}
+                    className="w-full px-3 py-2 bg-white border border-indigo-200 rounded-xl font-medium text-slate-800"
+                  >
+                    <option value="">
+                      {cargandoClientes ? 'Cargando clientes...' : '-- Elegir un cliente para llenar RUC y Razón Social --'}
+                    </option>
+                    {clientes.map((c) => (
+                      <option key={c.id_cliente} value={c.id_cliente}>
+                        {c.razon_social_o_nombre} ({c.numero_documento || 'Sin doc'})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">
+                      RUC / Documento del cliente
+                    </label>
+                    <input
+                      type="text"
+                      value={filtroRuc}
+                      onChange={(e) => setFiltroRuc(e.target.value)}
+                      placeholder="Ej: 20607411311"
+                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl font-mono font-bold focus:ring-2 focus:ring-indigo-500 outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-bold text-slate-700 mb-1">
+                      Razón Social / Nombre de empresa
+                    </label>
+                    <input
+                      type="text"
+                      value={filtroRazon}
+                      onChange={(e) => setFiltroRazon(e.target.value)}
+                      placeholder="Ej: GILMA DISTRIBUCIONES S.A.C."
+                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl font-semibold focus:ring-2 focus:ring-indigo-500 outline-none"
+                    />
+                  </div>
+                </div>
+
+                {!filtroRuc.trim() && !filtroRazon.trim() && (
+                  <div className="p-2.5 bg-amber-50 border border-amber-300 rounded-xl text-amber-900 flex items-start gap-2">
+                    <AlertTriangle size={14} className="text-amber-600 shrink-0 mt-0.5" />
+                    <span>
+                      Ingresa al menos un <strong>RUC</strong> o <strong>Razón Social</strong>. Mientras ambos estén vacíos, por seguridad este usuario no verá ningún comprobante ni guía.
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* 3. Visibilidad granular por tipo de documento */}
+          <div className="space-y-2.5">
+            <label className="block font-bold text-slate-700 uppercase tracking-wider">
+              Documentos que puede ver en Facturación
+            </label>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {docOptions.map((opt) => {
+                const Icon = opt.icon;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    disabled={esCuentaAdmin || guardando}
+                    onClick={opt.onChange}
+                    className={`p-3 rounded-xl border text-left flex items-center justify-between gap-2 transition cursor-pointer disabled:opacity-70 disabled:cursor-not-allowed ${
+                      opt.checked
+                        ? 'bg-emerald-50/70 border-emerald-300 text-emerald-950'
+                        : 'bg-slate-50 border-slate-200 text-slate-500 hover:bg-slate-100'
+                    }`}
+                  >
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <Icon size={16} className={`mt-0.5 shrink-0 ${opt.checked ? 'text-emerald-600' : 'text-slate-400'}`} />
+                      <div className="min-w-0">
+                        <div className="font-bold text-xs">{opt.label}</div>
+                        <div className="text-[11px] opacity-80 truncate">{opt.desc}</div>
+                      </div>
+                    </div>
+                    <span
+                      className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 ${
+                        opt.checked
+                          ? 'bg-emerald-600 border-emerald-600 text-white'
+                          : 'bg-white border-slate-300 text-transparent'
+                      }`}
+                    >
+                      <Check size={13} />
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 4. Sección promocional "Crea tu propio sistema" */}
+          <div className="p-4 rounded-2xl border border-amber-200 bg-amber-50/50 space-y-2.5">
+            <div className="flex items-start gap-2.5">
+              <Sparkles size={16} className="text-amber-600 mt-0.5 shrink-0" />
+              <div>
+                <h4 className="font-bold text-slate-900">
+                  Sección promocional &ldquo;Crea tu propio sistema&rdquo;
+                </h4>
+                <p className="text-slate-600 text-[11px]">
+                  Por defecto sigue lo configurado para su rol en <strong>Permisos por Rol</strong>, pero puedes mostrarla u ocultarla específicamente para este usuario.
+                </p>
+              </div>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              {[
+                { val: 'ROL', label: 'Según su rol' },
+                { val: 'SI', label: 'Siempre mostrar' },
+                { val: 'NO', label: 'Ocultar' }
+              ].map((op) => (
+                <button
+                  key={op.val}
+                  type="button"
+                  disabled={guardando}
+                  onClick={() => setPuedeVerCreaSistema(op.val)}
+                  className={`py-2 px-3 rounded-xl border font-bold text-xs transition cursor-pointer ${
+                    puedeVerCreaSistema === op.val
+                      ? 'bg-amber-500 text-slate-950 border-amber-600 shadow-2xs'
+                      : 'bg-white text-slate-600 border-slate-200 hover:bg-amber-50'
+                  }`}
+                >
+                  {op.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
+            <button
+              type="button"
+              disabled={guardando}
+              onClick={onClose}
+              className="px-4 py-2 font-bold text-slate-600 hover:bg-slate-100 rounded-xl cursor-pointer"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              disabled={guardando}
+              className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold shadow-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            >
+              {guardando && <Loader2 size={14} className="animate-spin" />}
+              <span>{guardando ? 'Guardando...' : 'Guardar Acceso'}</span>
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}

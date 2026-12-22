@@ -33,6 +33,15 @@ const {
     consultarPuntosLlegadaDetallado,
     consultarDatosRucSunat
 } = require('../utils/greService');
+const {
+    obtenerPoliticaFacturacionUsuario,
+    agregarFiltrosComprobanteSQL,
+    agregarFiltrosGreSQL,
+    agregarFiltrosNotaPedidoSQL,
+    usuarioPuedeVerComprobanteRow,
+    usuarioPuedeVerGreRow,
+    usuarioPuedeVerNotaPedidoRow
+} = require('../utils/facturacionAcceso');
 
 function debeEmitirGreParaComprobante(body, tipoComprobante) {
     if (tipoComprobante !== '01') return false;
@@ -246,9 +255,11 @@ async function descargarArchivoSunatComprobante(req, res, tipoArchivo) {
         const { id } = req.params;
         const resComp = await pool.query(`
             SELECT c.*,
+                COALESCE(c.id_ubicacion, p.id_ubicacion) AS id_ubicacion_final,
                 COALESCE(c.cliente_tipo_doc, cl.tipo_documento, '6') AS tipo_documento,
                 COALESCE(c.cliente_numero_doc, cl.numero_documento, '-') AS numero_documento,
                 COALESCE(c.cliente_nombre, cl.razon_social_o_nombre, 'CLIENTE GENERAL') AS razon_social_o_nombre,
+                cl.nombre_comercial AS cliente_comercial,
                 COALESCE(c.cliente_direccion, cl.direccion, '') AS direccion
             FROM comprobantes c
             LEFT JOIN pedidos p ON c.id_pedido = p.id_pedido
@@ -261,6 +272,12 @@ async function descargarArchivoSunatComprobante(req, res, tipoArchivo) {
         }
 
         const comp = resComp.rows[0];
+        if (!usuarioPuedeVerComprobanteRow(req.usuario, comp)) {
+            return res.status(403).json({
+                exito: false,
+                mensaje: 'No tienes permiso para descargar este comprobante.'
+            });
+        }
         const configEmisor = await obtenerConfigEmisor(pool);
         let contenido = esCdr ? comp.cdr_xml : comp.xml_firmado;
 
@@ -327,6 +344,12 @@ async function descargarArchivoSunatGre(req, res, tipoArchivo) {
             return res.status(404).json({ exito: false, mensaje: 'Guía de Remisión no encontrada.' });
         }
         const gre = resGre.rows[0];
+        if (!usuarioPuedeVerGreRow(req.usuario, gre)) {
+            return res.status(403).json({
+                exito: false,
+                mensaje: 'No tienes permiso para descargar esta Guía de Remisión.'
+            });
+        }
         const configEmisor = await obtenerConfigEmisor(pool);
         const tipoCod = gre.tipo_gre === 'TRANSPORTISTA' ? '31' : '09';
         const baseName = `${configEmisor.ruc_emisor}-${tipoCod}-${gre.serie}-${String(gre.correlativo).padStart(8, '0')}`;
@@ -1669,13 +1692,10 @@ const facturaController = {
 
     listarComprobantes: async (req, res) => {
         try {
-            const puedeVerTodas = req.usuario?.nombre_rol === 'Admin Central' || req.usuario?.puede_ver_otras_ubicaciones === true;
             const params = [];
-            let whereClause = '';
-            if (!puedeVerTodas && req.usuario?.id_ubicacion) {
-                whereClause = 'WHERE (p.id_ubicacion = $1 OR c.id_ubicacion = $1)';
-                params.push(req.usuario.id_ubicacion);
-            }
+            const conds = [];
+
+            agregarFiltrosComprobanteSQL(req.usuario, { params, conds });
 
             const { fecha_inicio, fecha_fin, todo } = req.query;
             if (fecha_inicio || fecha_fin) {
@@ -1684,7 +1704,6 @@ const facturaController = {
                     return res.status(400).json({ exito: false, mensaje: rango.error });
                 }
                 if (!rango.incluirTodo) {
-                    const conds = [];
                     if (rango.inicioParam) {
                         params.push(rango.inicioParam);
                         conds.push(`((c.fecha_emision AT TIME ZONE 'UTC') AT TIME ZONE 'America/Lima')::date >= $${params.length}::date`);
@@ -1693,13 +1712,10 @@ const facturaController = {
                         params.push(rango.finParam);
                         conds.push(`((c.fecha_emision AT TIME ZONE 'UTC') AT TIME ZONE 'America/Lima')::date <= $${params.length}::date`);
                     }
-                    if (conds.length > 0) {
-                        whereClause = whereClause
-                            ? `${whereClause} AND ${conds.join(' AND ')}`
-                            : `WHERE ${conds.join(' AND ')}`;
-                    }
                 }
             }
+
+            const whereClause = conds.length > 0 ? `WHERE ${conds.join(' AND ')}` : '';
 
             const query = `
                 SELECT 
@@ -1826,6 +1842,12 @@ const facturaController = {
             }
 
             const comprobante = resComp.rows[0];
+            if (!usuarioPuedeVerComprobanteRow(req.usuario, comprobante)) {
+                return res.status(403).json({
+                    exito: false,
+                    mensaje: 'No tienes permiso para ver este comprobante.'
+                });
+            }
             if (!comprobante.monto_en_letras) {
                 comprobante.monto_en_letras = numeroALetrasSoles(comprobante.monto_total);
             }
@@ -1889,6 +1911,19 @@ const facturaController = {
     obtenerGraficosFacturacion: async (req, res) => {
         try {
             const anioActual = new Date().getFullYear();
+            const filterParams = [];
+            const filterConds = [
+                `c.estado_sunat != 'ANULADO'`,
+                `c.tipo_comprobante IN ('01', '03')`
+            ];
+            agregarFiltrosComprobanteSQL(req.usuario, { params: filterParams, conds: filterConds });
+            const baseWhere = filterConds.join(' AND ');
+            const joinsBase = `
+                FROM comprobantes c
+                LEFT JOIN pedidos p ON c.id_pedido = p.id_pedido
+                LEFT JOIN clientes cl ON p.id_cliente = cl.id_cliente
+                LEFT JOIN clientes cl_comp ON c.id_cliente = cl_comp.id_cliente
+            `;
 
             const [querySemanaActual, queryMesActual, queryTrimestres, queryAnios] = await Promise.all([
                 pool.query(`
@@ -1897,13 +1932,12 @@ const facturaController = {
                         to_char(c.fecha_emision AT TIME ZONE 'America/Lima', 'YYYY-MM-DD') AS fecha_str,
                         COALESCE(SUM(c.monto_total), 0) AS total,
                         COUNT(c.id_comprobante)::int AS cantidad
-                    FROM comprobantes c
-                    WHERE c.estado_sunat != 'ANULADO'
-                      AND c.tipo_comprobante IN ('01', '03')
+                    ${joinsBase}
+                    WHERE ${baseWhere}
                       AND (c.fecha_emision AT TIME ZONE 'America/Lima') >= date_trunc('week', (CURRENT_TIMESTAMP AT TIME ZONE 'America/Lima'))
                       AND (c.fecha_emision AT TIME ZONE 'America/Lima') < date_trunc('week', (CURRENT_TIMESTAMP AT TIME ZONE 'America/Lima')) + INTERVAL '7 days'
                     GROUP BY dia_iso, fecha_str;
-                `),
+                `, filterParams),
                 pool.query(`
                     SELECT 
                         CASE 
@@ -1915,37 +1949,34 @@ const facturaController = {
                         END AS num_semana,
                         COALESCE(SUM(c.monto_total), 0) AS total,
                         COUNT(c.id_comprobante)::int AS cantidad
-                    FROM comprobantes c
-                    WHERE c.estado_sunat != 'ANULADO'
-                      AND c.tipo_comprobante IN ('01', '03')
+                    ${joinsBase}
+                    WHERE ${baseWhere}
                       AND (c.fecha_emision AT TIME ZONE 'America/Lima') >= date_trunc('month', (CURRENT_TIMESTAMP AT TIME ZONE 'America/Lima'))
                       AND (c.fecha_emision AT TIME ZONE 'America/Lima') < date_trunc('month', (CURRENT_TIMESTAMP AT TIME ZONE 'America/Lima')) + INTERVAL '1 month'
                     GROUP BY num_semana
                     ORDER BY num_semana ASC;
-                `),
+                `, filterParams),
                 pool.query(`
                     SELECT 
                         EXTRACT(QUARTER FROM (c.fecha_emision AT TIME ZONE 'America/Lima'))::int AS q_num,
                         EXTRACT(YEAR FROM (c.fecha_emision AT TIME ZONE 'America/Lima'))::int AS anio,
                         COALESCE(SUM(c.monto_total), 0) AS total,
                         COUNT(c.id_comprobante)::int AS cantidad
-                    FROM comprobantes c
-                    WHERE c.estado_sunat != 'ANULADO'
-                      AND c.tipo_comprobante IN ('01', '03')
+                    ${joinsBase}
+                    WHERE ${baseWhere}
                     GROUP BY q_num, anio
                     ORDER BY anio ASC, q_num ASC;
-                `),
+                `, filterParams),
                 pool.query(`
                     SELECT 
                         EXTRACT(YEAR FROM (c.fecha_emision AT TIME ZONE 'America/Lima'))::int AS anio,
                         COALESCE(SUM(c.monto_total), 0) AS total,
                         COUNT(c.id_comprobante)::int AS cantidad
-                    FROM comprobantes c
-                    WHERE c.estado_sunat != 'ANULADO'
-                      AND c.tipo_comprobante IN ('01', '03')
+                    ${joinsBase}
+                    WHERE ${baseWhere}
                     GROUP BY anio
                     ORDER BY anio ASC;
-                `)
+                `, filterParams)
             ]);
 
             const hoy = new Date();
@@ -2458,6 +2489,10 @@ const facturaController = {
 
     listarNotasPedido: async (req, res) => {
         try {
+            const params = [];
+            const conds = [];
+            agregarFiltrosNotaPedidoSQL(req.usuario, { aliasNp: 'np', aliasCli: 'cl', params, conds });
+            const whereClause = conds.length > 0 ? `WHERE ${conds.join(' AND ')}` : '';
             const query = `
                 SELECT 
                     np.*,
@@ -2465,14 +2500,16 @@ const facturaController = {
                     u.nombre AS nombre_ubicacion,
                     usr.nombre_completo AS nombre_usuario,
                     cl.numero_documento AS cliente_documento_bd,
+                    cl.nombre_comercial AS nombre_comercial,
                     cl.direccion AS cliente_direccion_bd
                 FROM notas_pedido np
                 LEFT JOIN ubicaciones u ON np.id_ubicacion = u.id_ubicacion
                 LEFT JOIN usuarios usr ON np.id_usuario = usr.id_usuario
                 LEFT JOIN clientes cl ON np.id_cliente = cl.id_cliente
+                ${whereClause}
                 ORDER BY np.id_nota_pedido DESC;
             `;
-            const { rows } = await pool.query(query);
+            const { rows } = await pool.query(query, params);
             res.json({ exito: true, notas: rows });
         } catch (error) {
             console.error('Error al listar notas de pedido:', error);
@@ -2637,10 +2674,13 @@ const facturaController = {
                 SELECT 
                     np.*,
                     u.nombre AS nombre_ubicacion,
-                    usr.nombre_completo AS nombre_usuario
+                    usr.nombre_completo AS nombre_usuario,
+                    cl.numero_documento AS cliente_documento_bd,
+                    cl.nombre_comercial AS nombre_comercial
                 FROM notas_pedido np
                 LEFT JOIN ubicaciones u ON np.id_ubicacion = u.id_ubicacion
                 LEFT JOIN usuarios usr ON np.id_usuario = usr.id_usuario
+                LEFT JOIN clientes cl ON np.id_cliente = cl.id_cliente
                 WHERE np.id_nota_pedido = $1;
             `, [id]);
 
@@ -2649,6 +2689,12 @@ const facturaController = {
             }
 
             const nota = resNota.rows[0];
+            if (!usuarioPuedeVerNotaPedidoRow(req.usuario, nota)) {
+                return res.status(403).json({
+                    exito: false,
+                    mensaje: 'No tienes permiso para ver esta Nota de Pedido.'
+                });
+            }
             const resDetalles = await pool.query(`
                 SELECT * FROM detalle_notas_pedido WHERE id_nota_pedido = $1 ORDER BY id_detalle ASC;
             `, [id]);
@@ -2895,11 +2941,30 @@ const facturaController = {
 
     obtenerResumenBoletasAuto: async (req, res) => {
         try {
+            const pol = obtenerPoliticaFacturacionUsuario(req.usuario);
             const rango = await resolverRangoFechasLima(req.query, { defaultTodo: false });
             if (rango.error) {
                 return res.status(400).json({ exito: false, mensaje: rango.error });
             }
             const { incluirTodo, inicioParam, finParam } = rango;
+
+            if (!pol.puedeVerBoletas || pol.soloCliente) {
+                return res.json({
+                    exito: true,
+                    periodo: { todo: incluirTodo, fecha_inicio: inicioParam, fecha_fin: finParam },
+                    resumen: {
+                        cantidad_boletas: 0,
+                        total_facturado: 0,
+                        total_igv: 0,
+                        promedio_boleta: 0,
+                        cantidad_anuladas: 0,
+                        total_anulado: 0,
+                        primera_emision_lima: null,
+                        ultima_emision_lima: null
+                    },
+                    por_dia: []
+                });
+            }
 
             const [resTotal, resPorDia] = await Promise.all([
                 pool.query(`
@@ -2992,6 +3057,15 @@ const facturaController = {
 
     listarColaImpresion: async (req, res) => {
         try {
+            const pol = obtenerPoliticaFacturacionUsuario(req.usuario);
+            if (!pol.puedeVerBoletas || pol.soloCliente) {
+                return res.json({
+                    exito: true,
+                    cola: [],
+                    conteos: { total: 0, pendientes: 0, impresas: 0, omitidas: 0 },
+                    paginacion: { page: 1, limit: 15, total_filtrado: 0, total_pages: 1 }
+                });
+            }
             const { estado, fecha_inicio, fecha_fin, todo, page, limit, paginado, exportar } = req.query;
             const rango = await resolverRangoFechasLima(
                 { fecha_inicio, fecha_fin, todo },
@@ -3315,14 +3389,14 @@ const facturaController = {
         try {
             const { fecha_inicio, fecha_fin, todo } = req.query;
             const params = [];
-            let whereClause = '';
+            const conds = [];
+            agregarFiltrosGreSQL(req.usuario, { aliasGre: 'g', params, conds });
             if (fecha_inicio || fecha_fin) {
                 const rango = await resolverRangoFechasLima({ fecha_inicio, fecha_fin, todo }, { defaultTodo: true });
                 if (rango.error) {
                     return res.status(400).json({ exito: false, mensaje: rango.error });
                 }
                 if (!rango.incluirTodo) {
-                    const conds = [];
                     if (rango.inicioParam) {
                         params.push(rango.inicioParam);
                         conds.push(`(g.fecha_emision AT TIME ZONE 'America/Lima')::date >= $${params.length}::date`);
@@ -3331,9 +3405,9 @@ const facturaController = {
                         params.push(rango.finParam);
                         conds.push(`(g.fecha_emision AT TIME ZONE 'America/Lima')::date <= $${params.length}::date`);
                     }
-                    if (conds.length > 0) whereClause = `WHERE ${conds.join(' AND ')}`;
                 }
             }
+            const whereClause = conds.length > 0 ? `WHERE ${conds.join(' AND ')}` : '';
             const { rows } = await pool.query(`
                 SELECT
                     g.*,
@@ -3426,6 +3500,12 @@ const facturaController = {
                 WHERE g.id_gre = $1;
             `, [id]);
             if (rows.length === 0) return res.status(404).json({ exito: false, mensaje: 'GRE no encontrada.' });
+            if (!usuarioPuedeVerGreRow(req.usuario, rows[0])) {
+                return res.status(403).json({
+                    exito: false,
+                    mensaje: 'No tienes permiso para ver esta Guía de Remisión.'
+                });
+            }
             const configEmisor = await obtenerConfigEmisor(pool);
             res.json({ exito: true, guia: rows[0], emisor: configEmisor });
         } catch (error) {
@@ -3438,6 +3518,16 @@ const facturaController = {
             const id = parseInt(req.params.id, 10);
             if (!id || Number.isNaN(id)) {
                 return res.status(400).json({ exito: false, mensaje: 'ID de GRE inválido.' });
+            }
+            const resCheckGre = await pool.query('SELECT * FROM guias_remision WHERE id_gre = $1', [id]);
+            if (resCheckGre.rows.length === 0) {
+                return res.status(404).json({ exito: false, mensaje: 'GRE no encontrada.' });
+            }
+            if (!usuarioPuedeVerGreRow(req.usuario, resCheckGre.rows[0])) {
+                return res.status(403).json({
+                    exito: false,
+                    mensaje: 'No tienes permiso para consultar esta Guía de Remisión.'
+                });
             }
             const configEmisor = await obtenerConfigEmisor(pool);
             const guiaActualizada = await consultarGreEnNubefact(pool, id, configEmisor);
@@ -3570,13 +3660,16 @@ const facturaController = {
 
     listarFacturasVencidas: async (req, res) => {
         try {
-            const puedeVerTodas = req.usuario?.nombre_rol === 'Admin Central' || req.usuario?.puede_ver_otras_ubicaciones === true;
             const params = [];
-            let filtroUbicacion = '';
-            if (!puedeVerTodas && req.usuario?.id_ubicacion) {
-                filtroUbicacion = 'AND (p.id_ubicacion = $1::int OR c.id_ubicacion = $1::int)';
-                params.push(req.usuario.id_ubicacion);
-            }
+            const conds = [
+                `c.forma_pago = 'CREDITO'`,
+                `COALESCE(c.estado_pago, 'PENDIENTE') = 'PENDIENTE'`,
+                `COALESCE(c.estado_sunat, '') != 'ANULADO'`,
+                `c.tipo_comprobante IN ('01', '03')`,
+                `c.fecha_vencimiento_cuota IS NOT NULL`,
+                `c.fecha_vencimiento_cuota < (CURRENT_TIMESTAMP AT TIME ZONE 'America/Lima')::date`
+            ];
+            agregarFiltrosComprobanteSQL(req.usuario, { params, conds });
 
             const query = `
                 SELECT
@@ -3602,13 +3695,7 @@ const facturaController = {
                 LEFT JOIN ubicaciones u_comp ON c.id_ubicacion = u_comp.id_ubicacion
                 LEFT JOIN clientes cl ON p.id_cliente = cl.id_cliente
                 LEFT JOIN clientes cl_comp ON c.id_cliente = cl_comp.id_cliente
-                WHERE c.forma_pago = 'CREDITO'
-                  AND COALESCE(c.estado_pago, 'PENDIENTE') = 'PENDIENTE'
-                  AND COALESCE(c.estado_sunat, '') != 'ANULADO'
-                  AND c.tipo_comprobante IN ('01', '03')
-                  AND c.fecha_vencimiento_cuota IS NOT NULL
-                  AND c.fecha_vencimiento_cuota < (CURRENT_TIMESTAMP AT TIME ZONE 'America/Lima')::date
-                  ${filtroUbicacion}
+                WHERE ${conds.join(' AND ')}
                 ORDER BY c.fecha_vencimiento_cuota ASC, c.id_comprobante DESC;
             `;
             const { rows } = await pool.query(query, params);
@@ -3698,11 +3785,28 @@ const facturaController = {
             if (!idComprobante) {
                 return res.status(400).json({ exito: false, mensaje: 'ID de comprobante inválido.' });
             }
-            const resComp = await pool.query('SELECT * FROM comprobantes WHERE id_comprobante = $1', [idComprobante]);
+            const resComp = await pool.query(`
+                SELECT c.*,
+                       COALESCE(c.id_ubicacion, p.id_ubicacion) AS id_ubicacion_final,
+                       COALESCE(c.cliente_numero_doc, cl_comp.numero_documento, cl.numero_documento, '-') AS cliente_documento,
+                       COALESCE(c.cliente_nombre, cl_comp.razon_social_o_nombre, cl.razon_social_o_nombre, 'CLIENTE GENERAL') AS nombre_cliente,
+                       COALESCE(cl_comp.nombre_comercial, cl.nombre_comercial, c.cliente_nombre) AS cliente_comercial
+                FROM comprobantes c
+                LEFT JOIN pedidos p ON c.id_pedido = p.id_pedido
+                LEFT JOIN clientes cl ON p.id_cliente = cl.id_cliente
+                LEFT JOIN clientes cl_comp ON c.id_cliente = cl_comp.id_cliente
+                WHERE c.id_comprobante = $1
+            `, [idComprobante]);
             if (resComp.rows.length === 0) {
                 return res.status(404).json({ exito: false, mensaje: 'Comprobante no encontrado.' });
             }
             const comp = resComp.rows[0];
+            if (!usuarioPuedeVerComprobanteRow(req.usuario, comp)) {
+                return res.status(403).json({
+                    exito: false,
+                    mensaje: 'No tienes permiso para consultar este comprobante.'
+                });
+            }
             if (comp.tipo_comprobante !== '01' && comp.tipo_comprobante !== '03') {
                 return res.status(400).json({
                     exito: false,

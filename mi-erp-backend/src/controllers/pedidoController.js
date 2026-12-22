@@ -29,7 +29,9 @@ const pedidoController = {
 
             res.status(201).json({
                 exito: true,
-                mensaje: 'Pedido creado exitosamente y stock reservado.',
+                mensaje: pedidoCreado?.sin_stock
+                    ? 'Pedido creado exitosamente (registrado sin stock suficiente en almacén).'
+                    : 'Pedido creado exitosamente y stock reservado.',
                 datos: pedidoCreado
             });
 

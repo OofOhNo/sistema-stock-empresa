@@ -12,6 +12,7 @@ const Pedido = {
             await client.query('BEGIN');
 
             let monto_total = 0;
+            let tieneSinStock = false;
             const itemsValidados = [];
 
             for (const item of items) {
@@ -46,13 +47,13 @@ const Pedido = {
                     [item.id_producto, id_ubicacion]
                 );
 
-                if (resStock.rows.length === 0) {
-                    throw new Error(`No hay stock registrado para "${prodDB.nombre}" en esta sede.`);
-                }
-                const inv = resStock.rows[0];
-                const disponible = Number(inv.cantidad_fisica) - Number(inv.cantidad_reservada);
-                if (disponible < cant) {
-                    throw new Error(`Stock insuficiente para "${prodDB.nombre}" en esta sede. Disponible: ${disponible}, Pedido: ${cant}.`);
+                // Permitir pedidos aunque no exista registro previo o no haya stock suficiente
+                const inv = resStock.rows[0] || null;
+                const disponible = inv
+                    ? Number(inv.cantidad_fisica || 0) - Number(inv.cantidad_reservada || 0)
+                    : 0;
+                if (!inv || disponible < cant) {
+                    tieneSinStock = true;
                 }
 
                 itemsValidados.push({
@@ -86,10 +87,12 @@ const Pedido = {
                 ]);
 
                 await client.query(`
-                    UPDATE inventario 
-                    SET cantidad_reservada = cantidad_reservada + $1,
-                        ultima_actualizacion = CURRENT_TIMESTAMP
-                    WHERE id_producto = $2 AND id_ubicacion = $3;
+                    INSERT INTO inventario (id_producto, id_ubicacion, cantidad_fisica, cantidad_reservada, ultima_actualizacion)
+                    VALUES ($2, $3, 0, $1, CURRENT_TIMESTAMP)
+                    ON CONFLICT (id_producto, id_ubicacion)
+                    DO UPDATE SET
+                        cantidad_reservada = inventario.cantidad_reservada + EXCLUDED.cantidad_reservada,
+                        ultima_actualizacion = CURRENT_TIMESTAMP;
                 `, [item.cantidad, item.id_producto, id_ubicacion]);
             }
 
@@ -104,7 +107,7 @@ const Pedido = {
             );
 
             await client.query('COMMIT');
-            return nuevoPedido;
+            return { ...nuevoPedido, sin_stock: tieneSinStock };
 
         } catch (error) {
             await client.query('ROLLBACK');
@@ -320,11 +323,13 @@ const Pedido = {
                     ]);
 
                     await client.query(`
-                        UPDATE inventario
-                        SET cantidad_fisica = cantidad_fisica - $1,
-                            cantidad_reservada = GREATEST(0, cantidad_reservada - $1),
-                            ultima_actualizacion = CURRENT_TIMESTAMP
-                        WHERE id_producto = $2 AND id_ubicacion = $3;
+                        INSERT INTO inventario (id_producto, id_ubicacion, cantidad_fisica, cantidad_reservada, ultima_actualizacion)
+                        VALUES ($2, $3, -$1, 0, CURRENT_TIMESTAMP)
+                        ON CONFLICT (id_producto, id_ubicacion)
+                        DO UPDATE SET
+                            cantidad_fisica = inventario.cantidad_fisica - $1,
+                            cantidad_reservada = GREATEST(0, inventario.cantidad_reservada - $1),
+                            ultima_actualizacion = CURRENT_TIMESTAMP;
                     `, [item.cantidad, item.id_producto, anterior.id_ubicacion]);
                 }
             }

@@ -119,4 +119,5 @@ export const MODULOS_SISTEMA_INFO = [
   { id: 'usuarios', nombre: 'Personal y Roles', descripcion: 'Gestión de empleados, jerarquías y permisos', categoria: 'Administración' },
   { id: 'errores', nombre: 'Centro de Errores', descripcion: 'Logs de incidencias y diagnóstico técnico', categoria: 'Administración' },
   { id: 'mensajes', nombre: 'Mensajería', descripcion: 'Chat interno y grupos operativos con WhatsApp', categoria: 'Colaboración' },
+  { id: 'crea_tu_sistema', nombre: 'Crea tu propio sistema', descripcion: 'Sección promocional visible para clientes o roles que decidas', categoria: 'Promoción' },
 ];

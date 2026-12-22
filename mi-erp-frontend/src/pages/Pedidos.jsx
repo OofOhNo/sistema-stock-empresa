@@ -305,7 +305,7 @@ export default function Pedidos({ usuario }) {
       p => String(p.id_producto) === String(productoSeleccionado)
     );
     if (!producto) {
-      return toast.error('Elige un producto con stock en esta sede.');
+      return toast.error('Elige un producto válido.');
     }
 
     const validacionCant = parsearCantidadPorUnidad(cantidad, producto);
@@ -316,8 +316,12 @@ export default function Pedidos({ usuario }) {
     const infoUnidad = obtenerInfoUnidad(producto);
 
     const restante = stockRestanteProducto(producto);
-    if (restante < cantNum) {
-      return toast.error(`No alcanza el stock en esta sede. Quedan ${restante} ${infoUnidad.simbolo} disponibles.`);
+    const sinStockSuficiente = restante < cantNum;
+    if (sinStockSuficiente) {
+      toast(
+        `Agregado sin stock suficiente (disp: ${restante} ${infoUnidad.simbolo}). Podrás guardar el pedido igual.`,
+        { icon: '⚠️' }
+      );
     }
 
     const idxExistente = items.findIndex(it => Number(it.id_producto) === Number(producto.id_producto));
@@ -325,7 +329,8 @@ export default function Pedidos({ usuario }) {
       const copia = [...items];
       copia[idxExistente] = {
         ...copia[idxExistente],
-        cantidad: +(Number(copia[idxExistente].cantidad) + cantNum).toFixed(2)
+        cantidad: +(Number(copia[idxExistente].cantidad) + cantNum).toFixed(2),
+        sin_stock: Boolean(copia[idxExistente].sin_stock || sinStockSuficiente)
       };
       setItems(copia);
     } else {
@@ -336,7 +341,8 @@ export default function Pedidos({ usuario }) {
           nombre: producto.nombre_producto || producto.nombre,
           precio_unitario: producto.precio_venta,
           simbolo_unidad: infoUnidad.simbolo,
-          cantidad: cantNum
+          cantidad: cantNum,
+          sin_stock: sinStockSuficiente
         }
       ]);
     }
@@ -356,7 +362,7 @@ export default function Pedidos({ usuario }) {
     try {
       const fechaLimiteCompleta = fechaDespacho ? `${fechaDespacho}T${horaDespacho || '10:00'}:00` : null;
 
-      await api.post('/pedidos', {
+      const resPed = await api.post('/pedidos', {
         id_cliente: Number(clienteSeleccionado),
         id_ubicacion: Number(ubicacionPedido) || Number(usuario?.id_ubicacion) || undefined,
         id_usuario: usuario?.id_usuario,
@@ -366,7 +372,9 @@ export default function Pedidos({ usuario }) {
         etiquetado: Boolean(etiquetado),
         sellado_vacio: Boolean(selladoVacio)
       });
-      toast.success('¡Pedido guardado y stock reservado con éxito!');
+      toast.success(
+        resPed.data?.mensaje || '¡Pedido guardado con éxito!'
+      );
       setItems([]);
       setFechaDespacho('');
       setHoraDespacho('10:00');
@@ -790,7 +798,7 @@ export default function Pedidos({ usuario }) {
 
                 {productosDeLaSede.length === 0 ? (
                   <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 text-xs text-amber-900 mb-4">
-                    No hay productos con stock registrado en esta sede todavía. Registra primero una entrada en la pestaña <strong>Inventario</strong>.
+                    No hay productos activos registrados en el catálogo todavía. Crea primero productos en la pestaña <strong>Productos</strong>.
                   </div>
                 ) : (() => {
                   const prodSel = productosDeLaSede.find(p => String(p.id_producto) === String(productoSeleccionado));
@@ -867,7 +875,14 @@ export default function Pedidos({ usuario }) {
                       <tbody className="divide-y divide-slate-200 text-sm">
                         {items.map((item, index) => (
                           <tr key={index} className="bg-white">
-                            <td className="p-3 font-medium text-slate-800">{item.nombre}</td>
+                            <td className="p-3 font-medium text-slate-800">
+                              <span>{item.nombre}</span>
+                              {item.sin_stock && (
+                                <span className="ml-2 inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                                  Sin stock suficiente
+                                </span>
+                              )}
+                            </td>
                             <td className="p-3 text-center font-bold">{item.cantidad} {item.simbolo_unidad || ''}</td>
                             <td className="p-3 text-right font-mono text-slate-600">S/ {parseFloat(item.precio_unitario).toFixed(2)}</td>
                             <td className="p-3 text-right font-mono font-bold text-slate-900">

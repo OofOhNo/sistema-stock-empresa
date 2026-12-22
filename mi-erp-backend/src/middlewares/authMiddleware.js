@@ -33,6 +33,14 @@ async function obtenerEstadoSesionUsuario(idUsuario) {
                ub.nombre AS nombre_ubicacion,
                u.area,
                COALESCE(u.seccion_facturacion, 'AMBAS') AS seccion_facturacion,
+               COALESCE(u.facturacion_solo_cliente, false) AS facturacion_solo_cliente,
+               u.facturacion_filtro_ruc,
+               u.facturacion_filtro_razon_social,
+               COALESCE(u.puede_ver_facturas, true) AS puede_ver_facturas,
+               COALESCE(u.puede_ver_boletas, true) AS puede_ver_boletas,
+               COALESCE(u.puede_ver_notas_credito, true) AS puede_ver_notas_credito,
+               COALESCE(u.puede_ver_guias, true) AS puede_ver_guias,
+               u.puede_ver_crea_sistema,
                COALESCE(u.puede_ver_celulares, false) AS puede_ver_celulares,
                r.duracion_sesion_minutos,
                COALESCE(r.nivel_jerarquia, CASE WHEN r.nombre = 'Admin Central' THEN 1 ELSE 4 END) AS nivel_jerarquia
@@ -136,6 +144,18 @@ const verificarToken = async (req, res, next) => {
         nombre_ubicacion: estadoUsuario?.nombre_ubicacion || decodificado?.nombre_ubicacion || 'Sede Central',
         area: estadoUsuario?.area || decodificado?.area || 'ADMINISTRACION',
         seccion_facturacion: estadoUsuario?.seccion_facturacion || decodificado?.seccion_facturacion || 'AMBAS',
+        facturacion_solo_cliente: nombreRolActual === 'Admin Central'
+            ? false
+            : Boolean(estadoUsuario?.facturacion_solo_cliente),
+        facturacion_filtro_ruc: estadoUsuario?.facturacion_filtro_ruc || '',
+        facturacion_filtro_razon_social: estadoUsuario?.facturacion_filtro_razon_social || '',
+        puede_ver_facturas: nombreRolActual === 'Admin Central' ? true : estadoUsuario?.puede_ver_facturas !== false,
+        puede_ver_boletas: nombreRolActual === 'Admin Central' ? true : estadoUsuario?.puede_ver_boletas !== false,
+        puede_ver_notas_credito: nombreRolActual === 'Admin Central' ? true : estadoUsuario?.puede_ver_notas_credito !== false,
+        puede_ver_guias: nombreRolActual === 'Admin Central' ? true : estadoUsuario?.puede_ver_guias !== false,
+        puede_ver_crea_sistema:
+            estadoUsuario?.puede_ver_crea_sistema === true ? true
+                : estadoUsuario?.puede_ver_crea_sistema === false ? false : null,
         puede_ver_celulares: estadoUsuario
             ? (estadoUsuario.puede_ver_celulares === true || nombreRolActual === 'Admin Central')
             : decodificado?.puede_ver_celulares,

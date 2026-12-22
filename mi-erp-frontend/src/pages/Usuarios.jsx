@@ -11,6 +11,7 @@ import toast from 'react-hot-toast';
 import PermisosGrid from '../components/PermisosGrid';
 import ModalRolFormulario from '../components/ModalRolFormulario';
 import ModalEliminarRol from '../components/ModalEliminarRol';
+import ModalAccesoFacturacionUsuario from '../components/ModalAccesoFacturacionUsuario';
 import {
   formatearDuracionSesionLegible
 } from '../utils/sesionRol';
@@ -166,6 +167,7 @@ export default function Usuarios({ usuarioLogueado, onPermisosActualizados }) {
 
   // Modal de Asignación de Teléfonos por Cliente
   const [modalCelularesUsuario, setModalCelularesUsuario] = useState(null);
+  const [modalAccesoFactUsuario, setModalAccesoFactUsuario] = useState(null);
   const [todosClientes, setTodosClientes] = useState([]);
   const [clientesSeleccionados, setClientesSeleccionados] = useState([]);
   const [filtroClienteBusqueda, setFiltroClienteBusqueda] = useState('');
@@ -1239,7 +1241,7 @@ export default function Usuarios({ usuarioLogueado, onPermisosActualizados }) {
 
                                 {/* Acceso a Facturación */}
                                 <td className="p-4 text-center">
-                                  <div className="flex justify-center">
+                                  <div className="flex flex-col items-center gap-1.5">
                                     <select
                                       disabled={!puedeEditarUsuarios || actualizando === user.id_usuario || noPuedoModificarEsteAdmin}
                                       value={user.seccion_facturacion || 'AMBAS'}
@@ -1249,7 +1251,39 @@ export default function Usuarios({ usuarioLogueado, onPermisosActualizados }) {
                                       <option value="AMBAS">Ambas (Pedidos y Manual)</option>
                                       <option value="PEDIDOS">Solo Pedidos</option>
                                       <option value="MANUAL">Solo Manual</option>
+                                      <option value="CONSULTA">Solo Consulta</option>
                                     </select>
+                                    <div className="flex flex-wrap justify-center gap-1">
+                                      {user.facturacion_solo_cliente && (
+                                        <span className="px-1.5 py-0.5 rounded bg-indigo-50 border border-indigo-200 text-[10px] font-bold text-indigo-800">
+                                          Cliente: {user.facturacion_filtro_ruc || user.facturacion_filtro_razon_social || 'Sin RUC'}
+                                        </span>
+                                      )}
+                                      {(!user.puede_ver_facturas || !user.puede_ver_boletas || !user.puede_ver_notas_credito || !user.puede_ver_guias) && (
+                                        <span className="px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-[10px] font-bold text-amber-800">
+                                          Docs limitados
+                                        </span>
+                                      )}
+                                      {user.puede_ver_crea_sistema === true && (
+                                        <span className="px-1.5 py-0.5 rounded bg-purple-50 border border-purple-200 text-[10px] font-bold text-purple-700">
+                                          Promo ON
+                                        </span>
+                                      )}
+                                      {user.puede_ver_crea_sistema === false && (
+                                        <span className="px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-[10px] font-bold text-slate-500">
+                                          Promo OFF
+                                        </span>
+                                      )}
+                                    </div>
+                                    {puedeEditarUsuarios && !noPuedoModificarEsteAdmin && (
+                                      <button
+                                        type="button"
+                                        onClick={() => setModalAccesoFactUsuario(user)}
+                                        className="px-2 py-0.5 rounded-lg bg-slate-100 hover:bg-indigo-100 text-indigo-700 border border-slate-200 text-[10px] font-bold cursor-pointer transition-colors"
+                                      >
+                                        Configurar docs / cliente
+                                      </button>
+                                    )}
                                   </div>
                                 </td>
 
@@ -1766,6 +1800,7 @@ export default function Usuarios({ usuarioLogueado, onPermisosActualizados }) {
                   <option value="AMBAS">Ambas (Facturación por Pedidos y Manual)</option>
                   <option value="PEDIDOS">Solo Facturación por Pedidos</option>
                   <option value="MANUAL">Solo Facturación Manual (Sin pedidos previos)</option>
+                  <option value="CONSULTA">Solo Consulta (ver y descargar documentos)</option>
                 </select>
               </div>
 
@@ -2297,6 +2332,18 @@ export default function Usuarios({ usuarioLogueado, onPermisosActualizados }) {
             </div>
           </div>
         </div>
+      )}
+      {modalAccesoFactUsuario && (
+        <ModalAccesoFacturacionUsuario
+          usuario={modalAccesoFactUsuario}
+          onClose={() => setModalAccesoFactUsuario(null)}
+          onGuardado={async () => {
+            await cargarDatos(true);
+            if (modalAccesoFactUsuario.id_usuario === usuarioLogueado?.id_usuario) {
+              onPermisosActualizados?.();
+            }
+          }}
+        />
       )}
     </div>
   );

@@ -89,14 +89,24 @@ export default function Facturacion({ usuario }) {
   // Permisos y secciones
   const esAdminCentral = usuario?.rol === 'Admin Central';
   const puedeEditarFacturacion = esAdminCentral || usuario?.permisos?.facturacion?.puede_editar === true;
+  const esSoloCliente = !esAdminCentral && Boolean(usuario?.facturacion_solo_cliente);
+  const puedeVerFacturas = esAdminCentral || usuario?.puede_ver_facturas !== false;
+  const puedeVerBoletas = esAdminCentral || usuario?.puede_ver_boletas !== false;
+  const puedeVerNotasCredito = esAdminCentral || usuario?.puede_ver_notas_credito !== false;
+  const puedeVerGuias = esAdminCentral || usuario?.puede_ver_guias !== false;
   const seccionAsignada = usuario?.seccion_facturacion || 'AMBAS';
-  const tieneAccesoPedidos = esAdminCentral || seccionAsignada === 'AMBAS' || seccionAsignada === 'PEDIDOS';
-  const tieneAccesoManual = esAdminCentral || seccionAsignada === 'AMBAS' || seccionAsignada === 'MANUAL';
+  const tieneAccesoPedidos = !esSoloCliente && (esAdminCentral || seccionAsignada === 'AMBAS' || seccionAsignada === 'PEDIDOS');
+  const tieneAccesoManual = !esSoloCliente && (esAdminCentral || seccionAsignada === 'AMBAS' || seccionAsignada === 'MANUAL');
+  const mostrarTabHistorial = puedeVerFacturas || puedeVerBoletas || puedeVerNotasCredito;
+  const mostrarTabGuias = puedeVerGuias;
+  const mostrarTabBoletasAuto = !modoEmergencia && puedeVerBoletas && !esSoloCliente;
 
-  // Pestaña principal activa: 'pedidos' | 'manual' | 'notas' | 'historial'
+  // Pestaña principal activa: 'pedidos' | 'manual' | 'notas' | 'historial' | 'gre' | 'boletas_auto'
   const [tabActiva, setTabActiva] = useState(() => {
     if (tieneAccesoPedidos) return 'pedidos';
     if (tieneAccesoManual) return 'manual';
+    if (mostrarTabHistorial) return 'historial';
+    if (mostrarTabGuias) return 'gre';
     return 'notas';
   });
 
@@ -1776,13 +1786,43 @@ export default function Facturacion({ usuario }) {
     }
   };
 
-  // Comprobantes visibles considerando Modo Emergencia
+  // Comprobantes visibles considerando Modo Emergencia y permisos documentales del usuario
   const comprobantesVisibles = useMemo(() => {
-    if (modoEmergencia) {
-      return comprobantes.filter(c => c.tipo_comprobante !== '07' && c.origen_facturacion !== 'AUTOMATICA');
+    return comprobantes.filter((c) => {
+      const tipo = String(c.tipo_comprobante || '');
+      if ((tipo === '01' || tipo === '08') && !puedeVerFacturas) return false;
+      if (tipo === '03' && !puedeVerBoletas) return false;
+      if (tipo === '07' && !puedeVerNotasCredito) return false;
+      if (modoEmergencia && (tipo === '07' || c.origen_facturacion === 'AUTOMATICA')) return false;
+      return true;
+    });
+  }, [comprobantes, modoEmergencia, puedeVerFacturas, puedeVerBoletas, puedeVerNotasCredito]);
+
+  useEffect(() => {
+    const tabPermitida =
+      (tabActiva === 'pedidos' && tieneAccesoPedidos) ||
+      (tabActiva === 'manual' && tieneAccesoManual) ||
+      (tabActiva === 'notas' && !modoEmergencia) ||
+      (tabActiva === 'historial' && mostrarTabHistorial) ||
+      (tabActiva === 'gre' && mostrarTabGuias) ||
+      (tabActiva === 'boletas_auto' && mostrarTabBoletasAuto);
+
+    if (!tabPermitida) {
+      if (tieneAccesoPedidos) setTabActiva('pedidos');
+      else if (tieneAccesoManual) setTabActiva('manual');
+      else if (mostrarTabHistorial) setTabActiva('historial');
+      else if (mostrarTabGuias) setTabActiva('gre');
+      else if (!modoEmergencia) setTabActiva('notas');
     }
-    return comprobantes;
-  }, [comprobantes, modoEmergencia]);
+  }, [
+    tabActiva,
+    tieneAccesoPedidos,
+    tieneAccesoManual,
+    mostrarTabHistorial,
+    mostrarTabGuias,
+    mostrarTabBoletasAuto,
+    modoEmergencia
+  ]);
 
   const comprobantesVencidos = useMemo(
     () => comprobantesVisibles.filter(c => c.esta_vencida === true),
@@ -2248,6 +2288,17 @@ export default function Facturacion({ usuario }) {
         </div>
       )}
 
+      {/* AVISO DE VISTA RESTRINGIDA PARA USUARIO CLIENTE */}
+      {esSoloCliente && (
+        <div className="bg-indigo-50 border border-indigo-200 rounded-2xl p-3.5 flex items-center gap-3 text-xs text-indigo-950 shadow-xs">
+          <ShieldCheck size={18} className="text-indigo-600 shrink-0" />
+          <span>
+            <strong>Vista exclusiva de cliente:</strong> estás viendo únicamente los comprobantes y documentos correspondientes a{' '}
+            <strong>{usuario?.facturacion_filtro_razon_social || usuario?.facturacion_filtro_ruc || 'tu empresa (sin RUC/Razón Social configurados aún)'}</strong>.
+          </span>
+        </div>
+      )}
+
       {/* SELECTOR DE PESTAÑAS (SECCIONES FACTURACIÓN SEGÚN ASIGNACIÓN - Req 18 & 13) */}
       <div className="flex flex-wrap items-center gap-2 bg-white p-2 rounded-2xl border border-slate-200 shadow-xs">
         {tieneAccesoPedidos && (
@@ -2295,33 +2346,37 @@ export default function Facturacion({ usuario }) {
           </button>
         )}
 
-        <button
-          type="button"
-          onClick={() => setTabActiva('historial')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center space-x-2 cursor-pointer ${
-            tabActiva === 'historial'
-              ? 'bg-indigo-600 text-white shadow-xs'
-              : 'text-slate-600 hover:bg-slate-100'
-          }`}
-        >
-          <Receipt size={14} />
-          <span>Comprobantes Emitidos ({comprobantesVisibles.length})</span>
-        </button>
+        {mostrarTabHistorial && (
+          <button
+            type="button"
+            onClick={() => setTabActiva('historial')}
+            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center space-x-2 cursor-pointer ${
+              tabActiva === 'historial'
+                ? 'bg-indigo-600 text-white shadow-xs'
+                : 'text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            <Receipt size={14} />
+            <span>Comprobantes Emitidos ({comprobantesVisibles.length})</span>
+          </button>
+        )}
 
-        <button
-          type="button"
-          onClick={() => setTabActiva('gre')}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center space-x-2 cursor-pointer ${
-            tabActiva === 'gre'
-              ? 'bg-sky-600 text-white shadow-xs'
-              : 'text-slate-600 hover:bg-slate-100'
-          }`}
-        >
-          <Truck size={14} />
-          <span>Guías de Remisión {configSunat?.serie_gre_remitente || 'T001'} ({guiasRemision.length})</span>
-        </button>
+        {mostrarTabGuias && (
+          <button
+            type="button"
+            onClick={() => setTabActiva('gre')}
+            className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center space-x-2 cursor-pointer ${
+              tabActiva === 'gre'
+                ? 'bg-sky-600 text-white shadow-xs'
+                : 'text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            <Truck size={14} />
+            <span>Guías de Remisión {configSunat?.serie_gre_remitente || 'T001'} ({guiasRemision.length})</span>
+          </button>
+        )}
 
-        {!modoEmergencia && (
+        {mostrarTabBoletasAuto && (
           <button
             type="button"
             onClick={() => setTabActiva('boletas_auto')}
@@ -3007,7 +3062,7 @@ export default function Facturacion({ usuario }) {
       )}
 
       {/* PESTAÑA: GUÍAS DE REMISIÓN ELECTRÓNICAS */}
-      {tabActiva === 'gre' && (
+      {tabActiva === 'gre' && mostrarTabGuias && (
         <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
           <div className="p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-sky-50/40">
             <div>
@@ -3189,7 +3244,7 @@ export default function Facturacion({ usuario }) {
       )}
 
       {/* PESTAÑA: BOLETAS AUTOMÁTICAS Y COLA DE IMPRESIÓN */}
-      {tabActiva === 'boletas_auto' && !modoEmergencia && (
+      {tabActiva === 'boletas_auto' && mostrarTabBoletasAuto && (
         <PanelBoletasAutomaticas
           ubicaciones={ubicaciones}
           configSunat={configSunat || {}}
@@ -3199,7 +3254,7 @@ export default function Facturacion({ usuario }) {
       )}
 
       {/* PESTAÑA 4: HISTORIAL DE COMPROBANTES EMITIDOS */}
-      {tabActiva === 'historial' && (
+      {tabActiva === 'historial' && mostrarTabHistorial && (
         <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
           <div className="p-4 border-b border-slate-100 flex flex-col gap-3 bg-slate-50/50">
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
@@ -3216,31 +3271,35 @@ export default function Facturacion({ usuario }) {
                 >
                   Todos ({comprobantesActivosBase.length})
                 </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFiltroTipo('01');
-                    setPaginaComprobantes(1);
-                  }}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
-                    filtroTipo === '01' ? 'bg-indigo-600 text-white' : 'bg-slate-200 text-slate-700 hover:bg-slate-300'
-                  }`}
-                >
-                  Facturas ({totalFacturasTabla})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFiltroTipo('03');
-                    setPaginaComprobantes(1);
-                  }}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
-                    filtroTipo === '03' ? 'bg-indigo-600 text-white' : 'bg-slate-200 text-slate-700 hover:bg-slate-300'
-                  }`}
-                >
-                  Boletas ({totalBoletasTabla})
-                </button>
-                {!modoEmergencia && (
+                {puedeVerFacturas && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFiltroTipo('01');
+                      setPaginaComprobantes(1);
+                    }}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                      filtroTipo === '01' ? 'bg-indigo-600 text-white' : 'bg-slate-200 text-slate-700 hover:bg-slate-300'
+                    }`}
+                  >
+                    Facturas ({totalFacturasTabla})
+                  </button>
+                )}
+                {puedeVerBoletas && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFiltroTipo('03');
+                      setPaginaComprobantes(1);
+                    }}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
+                      filtroTipo === '03' ? 'bg-indigo-600 text-white' : 'bg-slate-200 text-slate-700 hover:bg-slate-300'
+                    }`}
+                  >
+                    Boletas ({totalBoletasTabla})
+                  </button>
+                )}
+                {!modoEmergencia && puedeVerNotasCredito && (
                   <button
                     type="button"
                     onClick={() => {
@@ -3307,7 +3366,7 @@ export default function Facturacion({ usuario }) {
               </div>
             </div>
 
-            {!modoEmergencia && (
+            {!modoEmergencia && puedeVerBoletas && !esSoloCliente && (
               <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-200/70">
                 <span className="text-[11px] font-bold text-slate-500">Origen:</span>
                 {[
