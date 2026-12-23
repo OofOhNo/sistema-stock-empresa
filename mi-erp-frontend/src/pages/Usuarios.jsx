@@ -60,12 +60,22 @@ const TRADUCCION_ACCION = {
   ACTUALIZAR_PRODUCTO: 'Modificó un producto',
   ELIMINAR_PRODUCTO: 'Desactivó un producto',
   CREAR_CLIENTE: 'Registró un cliente',
-  ACTUALIZAR_CLIENTE: 'Actualizó datos de un cliente'
+  ACTUALIZAR_CLIENTE: 'Actualizó datos de un cliente',
+  DESCARGAR_PDF_COMPROBANTE: 'Descargó PDF de un comprobante',
+  DESCARGAR_XML_COMPROBANTE: 'Descargó XML de un comprobante',
+  DESCARGAR_CDR_COMPROBANTE: 'Descargó CDR de un comprobante',
+  DESCARGAR_PDF_GRE: 'Descargó PDF de una Guía de Remisión',
+  DESCARGAR_XML_GRE: 'Descargó XML de una Guía de Remisión',
+  DESCARGAR_CDR_GRE: 'Descargó CDR de una Guía de Remisión',
+  VER_COMPROBANTE: 'Visualizó un comprobante',
+  VER_GRE: 'Visualizó una Guía de Remisión',
+  DESCARGAR_ZIP_MENSUAL: 'Descargó paquete mensual en ZIP'
 };
 
 const TRADUCCION_ENTIDAD = {
   movimientos_kardex: 'Inventario',
   comprobantes: 'Facturación',
+  guias_remision: 'Guías de Remisión',
   pedidos: 'Pedidos',
   usuarios: 'Personal y Roles',
   roles: 'Roles',
@@ -2100,7 +2110,6 @@ export default function Usuarios({ usuarioLogueado, onPermisosActualizados }) {
       {detalleModal && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4"
-          onClick={() => setDetalleModal(null)}
         >
           <div
             className="bg-white rounded-2xl max-w-2xl w-full shadow-2xl border border-slate-100 overflow-hidden"

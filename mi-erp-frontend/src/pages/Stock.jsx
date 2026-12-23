@@ -1227,7 +1227,6 @@ export default function Stock({ usuario }) {
       {/* MODAL CONFIRMAR DESHACER MOVIMIENTO */}
       {movimientoAAnular && (
         <div
-          onClick={() => !procesando && setMovimientoAAnular(null)}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4"
         >
           <div

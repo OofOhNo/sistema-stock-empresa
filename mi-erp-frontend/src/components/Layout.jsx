@@ -150,9 +150,6 @@ export default function Layout({ usuario, cerrarSesion, vistaActual, setVistaAct
         setMenuUsuarioAbierto(false);
         setMenuMovilAbierto(false);
         setBuscadorMovilAbierto(false);
-        setMostrarModalBusqueda(false);
-        setModalBug(false);
-        setModalPassword(false);
       }
     };
     document.addEventListener('pointerdown', manejarClickFuera);
@@ -309,17 +306,35 @@ export default function Layout({ usuario, cerrarSesion, vistaActual, setVistaAct
       icono: <Sparkles size={20} className="text-[#00B4D8]" />,
       visible: tienePermisoVer('crea_tu_sistema'),
       destacado: true
+    },
+    {
+      id: 'mensajes',
+      nombre: 'Mensajería',
+      icono: <MessageSquare size={20} />,
+      visible: puedeUsarMensajes,
+      badge: mensajesNoLeidos,
+      badgeColor: 'bg-amber-400 text-slate-950',
+      soloEnSidebarCliente: true
     }
   ];
 
-  // Para clientes restringidos, mostrar las demás secciones bloqueadas con candado (sin poder abrirlas);
-  // para personal interno mantener ocultas las secciones sin permiso.
+  // Para clientes restringidos: colocar Inicio, Facturación y el anuncio arriba,
+  // y mostrar las demás secciones (incluyendo Mensajería) bloqueadas con candado.
+  const ORDEN_CLIENTE = ['dashboard', 'facturacion', 'crea_tu_sistema', 'mensajes'];
   const menu = esSoloCliente
     ? todosLosModulos
         .filter((m) => (m.id === 'crea_tu_sistema' ? m.visible : true))
         .map((m) => ({ ...m, bloqueado: !m.visible }))
+        .sort((a, b) => {
+          const ia = ORDEN_CLIENTE.indexOf(a.id);
+          const ib = ORDEN_CLIENTE.indexOf(b.id);
+          if (ia !== -1 && ib !== -1) return ia - ib;
+          if (ia !== -1) return -1;
+          if (ib !== -1) return 1;
+          return 0;
+        })
     : todosLosModulos
-        .filter((m) => m.visible)
+        .filter((m) => !m.soloEnSidebarCliente && m.visible)
         .map((m) => ({ ...m, bloqueado: false }));
 
   const inicialesUsuario = (usuario?.nombre || 'U')
@@ -332,7 +347,7 @@ export default function Layout({ usuario, cerrarSesion, vistaActual, setVistaAct
   const moduloEncontrado = todosLosModulos.find(m => m.id === vistaActual);
   const tituloActivo =
     vistaActual === 'mensajes'
-      ? 'Mensajes Internos'
+      ? (esSoloCliente && !puedeUsarMensajes ? 'Vista previa: Mensajería' : 'Mensajes Internos')
       : moduloEncontrado && esSoloCliente && !moduloEncontrado.visible
         ? `Vista previa: ${moduloEncontrado.nombre}`
         : (moduloEncontrado?.nombre || 'Inicio');
@@ -794,7 +809,6 @@ export default function Layout({ usuario, cerrarSesion, vistaActual, setVistaAct
       {modalPassword && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 overflow-y-auto"
-          onClick={() => setModalPassword(false)}
         >
           <div
             className="bg-white rounded-2xl max-w-md w-full shadow-2xl border border-slate-100 overflow-hidden"
@@ -949,7 +963,6 @@ export default function Layout({ usuario, cerrarSesion, vistaActual, setVistaAct
       {mostrarModalBusqueda && resultadosBusqueda && (
         <div
           className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 backdrop-blur-xs pt-16 p-4"
-          onClick={() => setMostrarModalBusqueda(false)}
         >
           <div
             className="bg-white rounded-2xl max-w-2xl w-full shadow-2xl border border-slate-100 overflow-hidden"
@@ -1133,7 +1146,6 @@ export default function Layout({ usuario, cerrarSesion, vistaActual, setVistaAct
       {modalBug && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 overflow-y-auto"
-          onClick={() => setModalBug(false)}
         >
           <div
             className="bg-white rounded-2xl max-w-md w-full shadow-2xl border border-slate-100 overflow-hidden"

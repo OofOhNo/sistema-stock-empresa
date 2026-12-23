@@ -314,7 +314,6 @@ export default function Organizacion({ usuario, onPermisosActualizados }) {
       {/* Modal Asignar Encargado y Configurar Sede */}
       {modalEditar && puedeEditarOrganizacion && (
         <div
-          onClick={() => !guardando && setModalEditar(null)}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4"
         >
           <div

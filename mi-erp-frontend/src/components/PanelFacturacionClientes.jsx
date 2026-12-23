@@ -321,6 +321,8 @@ export default function PanelFacturacionClientes({
                       {renderDocChip('Boletas', esAdmin || u.puede_ver_boletas !== false)}
                       {renderDocChip('NC', esAdmin || u.puede_ver_notas_credito !== false)}
                       {renderDocChip('Guías', esAdmin || u.puede_ver_guias !== false)}
+                      {!esAdmin && u.puede_ver_notas_pedido === false && renderDocChip('Notas Ped.', false)}
+                      {!esAdmin && u.puede_ver_estado_sunat === false && renderDocChip('Est. SUNAT', false)}
                     </div>
 
                     <span

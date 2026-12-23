@@ -59,7 +59,6 @@ export default function ModalAnularComprobanteNC({
 
   return (
     <div
-      onClick={() => !enviando && onClose()}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 overflow-y-auto"
     >
       <div

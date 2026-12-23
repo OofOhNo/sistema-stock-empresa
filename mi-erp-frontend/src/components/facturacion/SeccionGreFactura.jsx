@@ -542,7 +542,7 @@ export default function SeccionGreFactura({
               })()}
               {!metaLlegadas.tiene_token_anexos && puntosLlegadaSunat.length === 1 && (
                 <p className="text-[10px] text-slate-500 leading-snug">
-                  SUNAT público solo devuelve el Domicilio Fiscal principal. Usa <strong>+ Agregar ubicación</strong> arriba (o edita el cliente) para añadir sus otras sedes/almacenes, o configura el Token RUC v2 en Config. SUNAT.
+                  SUNAT no ofrece API gratuita sin token para establecimientos anexos (solo devuelve el Domicilio Fiscal). Usa <strong>+ Agregar ubicación</strong> arriba (o en <strong>Clientes → Pegar de SUNAT</strong>) para guardar todas sus sucursales, o configura un token de <strong>apiperu.dev / apis.net.pe v2</strong> en Config. SUNAT.
                 </p>
               )}
               {!/^\d{6}$/.test(String(greForm.punto_llegada_ubigeo || '').trim()) && (

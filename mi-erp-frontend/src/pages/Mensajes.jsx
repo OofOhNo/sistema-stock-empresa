@@ -2161,7 +2161,6 @@ export default function Mensajes({ usuario }) {
       {/* MODAL CREAR GRUPO TIPO WHATSAPP */}
       {modalCrearGrupo && (
         <div
-          onClick={() => !guardandoGrupo && setModalCrearGrupo(false)}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4"
         >
             <div
@@ -2346,7 +2345,6 @@ export default function Mensajes({ usuario }) {
       {/* MODAL INFO Y PARTICIPANTES DE GRUPO */}
       {modalInfoGrupo && detalleGrupo && (
         <div
-          onClick={() => !procesandoGrupoAccion && setModalInfoGrupo(false)}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4"
         >
           <div
@@ -2657,7 +2655,6 @@ export default function Mensajes({ usuario }) {
       {/* MODAL VINCULAR MI WHATSAPP POR QR */}
       {modalWhatsapp && (
         <div
-          onClick={() => setModalWhatsapp(false)}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4"
         >
           <div
@@ -2780,7 +2777,6 @@ export default function Mensajes({ usuario }) {
       {/* VISOR AMPLIADO DE FOTO ADJUNTA */}
       {imagenAmpliada && (
         <div
-          onClick={() => setImagenAmpliada(null)}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-xs p-4"
         >
           <div

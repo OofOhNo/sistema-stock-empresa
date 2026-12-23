@@ -29,6 +29,8 @@ const Usuario = {
                     COALESCE(u.puede_ver_boletas, true) AS puede_ver_boletas,
                     COALESCE(u.puede_ver_notas_credito, true) AS puede_ver_notas_credito,
                     COALESCE(u.puede_ver_guias, true) AS puede_ver_guias,
+                    COALESCE(u.puede_ver_notas_pedido, true) AS puede_ver_notas_pedido,
+                    COALESCE(u.puede_ver_estado_sunat, true) AS puede_ver_estado_sunat,
                     u.puede_ver_crea_sistema,
                     COALESCE(u.activo, true) AS activo,
                     u.creado_en,
@@ -92,6 +94,8 @@ const Usuario = {
                 puede_ver_boletas,
                 puede_ver_notas_credito,
                 puede_ver_guias,
+                puede_ver_notas_pedido,
+                puede_ver_estado_sunat,
                 puede_ver_crea_sistema
             } = opcionesFacturacion || {};
 
@@ -144,7 +148,9 @@ const Usuario = {
                     puede_ver_boletas = COALESCE($14::boolean, u.puede_ver_boletas),
                     puede_ver_notas_credito = COALESCE($15::boolean, u.puede_ver_notas_credito),
                     puede_ver_guias = COALESCE($16::boolean, u.puede_ver_guias),
-                    puede_ver_crea_sistema = CASE WHEN $17::boolean THEN $18::boolean ELSE u.puede_ver_crea_sistema END
+                    puede_ver_crea_sistema = CASE WHEN $17::boolean THEN $18::boolean ELSE u.puede_ver_crea_sistema END,
+                    puede_ver_notas_pedido = COALESCE($21::boolean, u.puede_ver_notas_pedido),
+                    puede_ver_estado_sunat = COALESCE($22::boolean, u.puede_ver_estado_sunat)
                 WHERE u.id_usuario = $7::int
                 RETURNING u.id_usuario, u.nombre_completo, u.email, u.rol_id, u.id_ubicacion, u.area, u.puede_ver_celulares,
                           u.seccion_facturacion, u.telefono_whatsapp,
@@ -155,6 +161,8 @@ const Usuario = {
                           COALESCE(u.puede_ver_boletas, true) AS puede_ver_boletas,
                           COALESCE(u.puede_ver_notas_credito, true) AS puede_ver_notas_credito,
                           COALESCE(u.puede_ver_guias, true) AS puede_ver_guias,
+                          COALESCE(u.puede_ver_notas_pedido, true) AS puede_ver_notas_pedido,
+                          COALESCE(u.puede_ver_estado_sunat, true) AS puede_ver_estado_sunat,
                           u.puede_ver_crea_sistema,
                           (SELECT nombre FROM ubicaciones WHERE id_ubicacion = u.id_ubicacion) AS nombre_ubicacion;
             `;
@@ -178,7 +186,9 @@ const Usuario = {
                 actualizaCreaSistema,
                 creaSistemaValor,
                 actualizaFiltrosJson,
-                filtrosListaJson
+                filtrosListaJson,
+                puede_ver_notas_pedido === undefined ? null : Boolean(puede_ver_notas_pedido),
+                puede_ver_estado_sunat === undefined ? null : Boolean(puede_ver_estado_sunat)
             ]);
             return res.rows[0];
         } catch (error) {
@@ -494,6 +504,8 @@ const Usuario = {
         puede_ver_boletas = true,
         puede_ver_notas_credito = true,
         puede_ver_guias = true,
+        puede_ver_notas_pedido = true,
+        puede_ver_estado_sunat = true,
         puede_ver_crea_sistema = null
     }) => {
         try {
@@ -516,14 +528,17 @@ const Usuario = {
                     facturacion_solo_cliente, facturacion_filtro_ruc, facturacion_filtro_razon_social,
                     facturacion_filtros_clientes,
                     puede_ver_facturas, puede_ver_boletas, puede_ver_notas_credito, puede_ver_guias,
+                    puede_ver_notas_pedido, puede_ver_estado_sunat,
                     puede_ver_crea_sistema, activo
                 )
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb, $14, $15, $16, $17, $18, true)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb, $14, $15, $16, $17, $18, $19, $20, true)
                 RETURNING id_usuario, nombre_completo, email, rol_id, id_ubicacion, area, puede_ver_celulares,
                           seccion_facturacion, telefono_whatsapp, facturacion_solo_cliente, facturacion_filtro_ruc,
                           facturacion_filtro_razon_social, COALESCE(facturacion_filtros_clientes, '[]'::jsonb) AS facturacion_filtros_clientes,
                           puede_ver_facturas, puede_ver_boletas,
-                          puede_ver_notas_credito, puede_ver_guias, puede_ver_crea_sistema, activo, creado_en;
+                          puede_ver_notas_credito, puede_ver_guias,
+                          puede_ver_notas_pedido, puede_ver_estado_sunat,
+                          puede_ver_crea_sistema, activo, creado_en;
             `;
             const res = await pool.query(query, [
                 nombre_completo,
@@ -545,6 +560,8 @@ const Usuario = {
                 puede_ver_boletas !== false,
                 puede_ver_notas_credito !== false,
                 puede_ver_guias !== false,
+                puede_ver_notas_pedido !== false,
+                puede_ver_estado_sunat !== false,
                 creaSistemaFinal
             ]);
             return res.rows[0];

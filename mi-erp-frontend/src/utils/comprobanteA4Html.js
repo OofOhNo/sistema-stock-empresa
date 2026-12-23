@@ -1,5 +1,5 @@
 import { generarSvgQrString } from './qrSunat';
-import { descargarHtmlComoPdf, escaparHtml, imprimirHtmlEnIframe } from './htmlPrint';
+import { descargarHtmlComoPdf, escaparHtml, generarPdfBlobDesdeHtml, imprimirHtmlEnIframe } from './htmlPrint';
 import { obtenerNombrePdfComprobante } from './nombreArchivoPdf';
 
 const NOMBRES_TIPO = {
@@ -150,6 +150,7 @@ export function construirHtmlComprobanteA4(comprobante, emisor = {}, items = [],
       <td>${escaparHtml(it.descripcion)}</td>
       <td class="c">${escaparHtml(it.unidad.toUpperCase())}</td>
       <td class="r mono">${Number(it.cantidadTexto.split(' ')[0] || 0).toFixed(it.unidad === 'und' && Number.isInteger(Number(it.cantidadTexto.split(' ')[0])) ? 0 : 2)}</td>
+      <td class="r mono">${it.pesoKg > 0 ? `${it.pesoKg.toFixed(2)} kg` : '-'}</td>
       <td class="r mono">S/ ${it.precioUnit.toFixed(2)}</td>
       <td class="r mono bold">S/ ${it.subtotal.toFixed(2)}</td>
     </tr>
@@ -426,17 +427,18 @@ export function construirHtmlComprobanteA4(comprobante, emisor = {}, items = [],
           <table class="items-table">
             <thead>
               <tr>
-                <th class="c" style="width:32px;">Item</th>
-                <th class="c" style="width:74px;">Código</th>
+                <th class="c" style="width:30px;">Item</th>
+                <th class="c" style="width:66px;">Código</th>
                 <th>Descripción</th>
-                <th class="c" style="width:52px;">Und.</th>
-                <th class="r" style="width:68px;">Cant.</th>
-                <th class="r" style="width:82px;">P. Unit</th>
-                <th class="r" style="width:88px;">Importe</th>
+                <th class="c" style="width:46px;">Und.</th>
+                <th class="r" style="width:52px;">Cant.</th>
+                <th class="r" style="width:64px;">Peso</th>
+                <th class="r" style="width:74px;">P. Unit</th>
+                <th class="r" style="width:80px;">Importe</th>
               </tr>
             </thead>
             <tbody>
-              ${filasHtml || '<tr><td colspan="7" class="c">Sin ítems registrados</td></tr>'}
+              ${filasHtml || '<tr><td colspan="8" class="c">Sin ítems registrados</td></tr>'}
             </tbody>
           </table>
 
@@ -488,4 +490,14 @@ export async function descargarComprobantePdf(comprobante, emisor = {}, items = 
   const html = construirHtmlComprobanteA4(comprobante, emisor, items, { esBorrador });
   const nombreArchivo = obtenerNombrePdfComprobante(comprobante, esBorrador);
   return descargarHtmlComoPdf(html, nombreArchivo);
+}
+
+/**
+ * Genera el Blob PDF A4 del comprobante (reutilizado por el empaquetado mensual ZIP).
+ */
+export async function generarPdfBlobComprobante(comprobante, emisor = {}, items = [], { esBorrador = false } = {}) {
+  const html = construirHtmlComprobanteA4(comprobante, emisor, items, { esBorrador });
+  const nombreBase = obtenerNombrePdfComprobante(comprobante, esBorrador);
+  const blob = await generarPdfBlobDesdeHtml(html);
+  return { blob, filename: `${nombreBase}.pdf` };
 }

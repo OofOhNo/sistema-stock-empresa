@@ -1,5 +1,5 @@
 import { generarSvgQrString } from './qrSunat';
-import { descargarHtmlComoPdf, escaparHtml, imprimirHtmlEnIframe } from './htmlPrint';
+import { descargarHtmlComoPdf, escaparHtml, generarPdfBlobDesdeHtml, imprimirHtmlEnIframe } from './htmlPrint';
 import { obtenerNombrePdfGre } from './nombreArchivoPdf';
 
 function formatearFechaGreLima(guia = {}) {
@@ -327,4 +327,14 @@ export async function descargarGrePdf(guia, emisor = {}, { esBorrador = false } 
   const html = construirHtmlGreA4(guia, emisor, { esBorrador });
   const nombreArchivo = obtenerNombrePdfGre(guia, esBorrador);
   return descargarHtmlComoPdf(html, nombreArchivo);
+}
+
+/**
+ * Genera el Blob PDF A4 de la Guía de Remisión (reutilizado por el empaquetado mensual ZIP).
+ */
+export async function generarPdfBlobGre(guia, emisor = {}, { esBorrador = false } = {}) {
+  const html = construirHtmlGreA4(guia, emisor, { esBorrador });
+  const nombreBase = obtenerNombrePdfGre(guia, esBorrador);
+  const blob = await generarPdfBlobDesdeHtml(html);
+  return { blob, filename: `${nombreBase}.pdf` };
 }

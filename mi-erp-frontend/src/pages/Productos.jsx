@@ -832,7 +832,6 @@ export default function Productos({ usuario }) {
       {/* MODAL CREAR / ADMINISTRAR UNIDADES DE MEDIDA */}
       {modalUnidad && (
         <div
-          onClick={() => setModalUnidad(false)}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4"
         >
           <div
@@ -940,7 +939,6 @@ export default function Productos({ usuario }) {
       {/* MODAL CONFIRMAR RETIRO DE PRODUCTO */}
       {productoADesactivar && (
         <div
-          onClick={() => !eliminando && setProductoADesactivar(null)}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4"
         >
           <div
@@ -986,12 +984,12 @@ export default function Productos({ usuario }) {
       {/* MODAL CONFIRMAR RETIRO DE UNIDAD DE MEDIDA */}
       {unidadAEliminar && (
         <div
-          onClick={() => !eliminando && setUnidadAEliminar(null)}
           className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 backdrop-blur-xs p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}
             className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl border border-slate-100 space-y-4 animate-in fade-in zoom-in-95 duration-150"
+            data-target="unidad"
           >
             <div className="flex items-center space-x-3">
               <div className="p-2.5 bg-red-100 text-red-600 rounded-xl shrink-0">
@@ -1027,7 +1025,6 @@ export default function Productos({ usuario }) {
       {/* MODAL GESTIÓN DE TIPOS DE PRODUCTO */}
       {modalTipo && (
         <div
-          onClick={() => !guardandoTipo && setModalTipo(false)}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4"
         >
           <div
@@ -1133,12 +1130,12 @@ export default function Productos({ usuario }) {
       {/* MODAL CONFIRMAR RETIRO DE TIPO DE PRODUCTO */}
       {tipoAEliminar && (
         <div
-          onClick={() => !eliminando && setTipoAEliminar(null)}
           className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 backdrop-blur-xs p-4"
         >
           <div
             onClick={(e) => e.stopPropagation()}
             className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-2xl border border-slate-100 space-y-4 animate-in fade-in zoom-in-95 duration-150"
+            data-target="tipo"
           >
             <div className="flex items-center space-x-3">
               <div className="p-2.5 bg-red-100 text-red-600 rounded-xl shrink-0">

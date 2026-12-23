@@ -1,6 +1,6 @@
 import {
   Lock, Sparkles, ArrowRight, Package, Tag, Building2, ShoppingCart,
-  FileText, ShieldCheck, MapPin, Calendar, CalendarDays, Users, Bug,
+  FileText, ShieldCheck, MapPin, Calendar, CalendarDays, Users, Bug, MessageSquare,
   CheckCircle2, BarChart3, Clock, AlertCircle
 } from 'lucide-react';
 
@@ -183,6 +183,22 @@ const CONFIG_PREVIEWS = {
       ['#INC-001', 'Facturación', 'Media', 'Resuelto'],
       ['#INC-002', 'Pedidos', 'Baja', 'Cerrado'],
       ['#INC-003', 'Inventario', 'Alta', 'En revisión']
+    ]
+  },
+  mensajes: {
+    titulo: 'Mensajería Interna y Grupos',
+    subtitulo: 'Chatea con tu equipo por área, crea grupos de trabajo, comparte archivos y coordina entregas al instante.',
+    icon: MessageSquare,
+    kpis: [
+      { label: 'Chats Activos', value: '18', nota: 'Tiempo real' },
+      { label: 'Grupos por Área', value: '5', nota: 'Planta y ventas' },
+      { label: 'Archivos Compartidos', value: '94', nota: 'Historial seguro' }
+    ],
+    columnas: ['Conversación (Demo)', 'Tipo', 'Participantes', 'Estado'],
+    filas: [
+      ['Equipo de Ventas', 'Grupo', '6 personas', 'Activo'],
+      ['Despachos y Ruta', 'Grupo', '4 personas', 'Activo'],
+      ['Administración', 'Directo', '2 personas', 'En línea']
     ]
   }
 };

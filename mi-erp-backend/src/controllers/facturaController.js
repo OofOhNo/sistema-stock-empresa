@@ -281,11 +281,30 @@ async function descargarArchivoSunatComprobante(req, res, tipoArchivo) {
         const configEmisor = await obtenerConfigEmisor(pool);
         let contenido = esCdr ? comp.cdr_xml : comp.xml_firmado;
 
+        const baseName = `${configEmisor.ruc_emisor}-${comp.tipo_comprobante}-${comp.serie}-${String(comp.correlativo).padStart(8, '0')}.xml`;
+        const numeroComp = `${comp.serie}-${String(comp.correlativo).padStart(8, '0')}`;
+        const detalleAud = {
+            numero: numeroComp,
+            tipo_comprobante: comp.tipo_comprobante,
+            cliente_doc: comp.numero_documento || comp.cliente_numero_doc || '',
+            cliente_nombre: comp.razon_social_o_nombre || comp.cliente_nombre || '',
+            solo_cliente: Boolean(req.usuario?.facturacion_solo_cliente)
+        };
+
         if (esCdr && !contenido && comp.cdr_zip_base64) {
             contenido = extraerXmlDeZipBase64(comp.cdr_zip_base64);
             if (!contenido) {
                 const zipBuf = Buffer.from(String(comp.cdr_zip_base64).replace(/\s+/g, ''), 'base64');
                 const zipName = `R-${configEmisor.ruc_emisor}-${comp.tipo_comprobante}-${comp.serie}-${String(comp.correlativo).padStart(8, '0')}.zip`;
+                registrarAuditoria(
+                    pool,
+                    req.usuario?.id_usuario || null,
+                    'DESCARGAR_CDR_COMPROBANTE',
+                    'comprobantes',
+                    comp.id_comprobante,
+                    null,
+                    { ...detalleAud, formato: 'ZIP' }
+                ).catch(() => {});
                 res.setHeader('Content-Type', 'application/zip');
                 res.setHeader('Content-Disposition', `attachment; filename="${zipName}"`);
                 return res.status(200).send(zipBuf);
@@ -316,7 +335,16 @@ async function descargarArchivoSunatComprobante(req, res, tipoArchivo) {
             contenido = esCdr ? generado.cdrXml : generado.xmlFirmado;
         }
 
-        const baseName = `${configEmisor.ruc_emisor}-${comp.tipo_comprobante}-${comp.serie}-${String(comp.correlativo).padStart(8, '0')}.xml`;
+        registrarAuditoria(
+            pool,
+            req.usuario?.id_usuario || null,
+            esCdr ? 'DESCARGAR_CDR_COMPROBANTE' : 'DESCARGAR_XML_COMPROBANTE',
+            'comprobantes',
+            comp.id_comprobante,
+            null,
+            { ...detalleAud, formato: 'XML' }
+        ).catch(() => {});
+
         const filename = esCdr ? `R-${baseName}` : baseName;
         res.setHeader('Content-Type', 'application/xml; charset=utf-8');
         res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
@@ -354,11 +382,28 @@ async function descargarArchivoSunatGre(req, res, tipoArchivo) {
         const tipoCod = gre.tipo_gre === 'TRANSPORTISTA' ? '31' : '09';
         const baseName = `${configEmisor.ruc_emisor}-${tipoCod}-${gre.serie}-${String(gre.correlativo).padStart(8, '0')}`;
 
+        const detalleAudGre = {
+            numero: `${gre.serie}-${String(gre.correlativo).padStart(8, '0')}`,
+            tipo_gre: gre.tipo_gre || 'REMITENTE',
+            destinatario_doc: gre.destinatario_num_doc || '',
+            destinatario_nombre: gre.destinatario_razon_social || '',
+            solo_cliente: Boolean(req.usuario?.facturacion_solo_cliente)
+        };
+
         let contenido = esCdr ? gre.cdr_xml : gre.xml_firmado;
         if (esCdr && !contenido && gre.cdr_zip_base64) {
             contenido = extraerXmlDeZipBase64(gre.cdr_zip_base64);
             if (!contenido) {
                 const zipBuf = Buffer.from(String(gre.cdr_zip_base64).replace(/\s+/g, ''), 'base64');
+                registrarAuditoria(
+                    pool,
+                    req.usuario?.id_usuario || null,
+                    'DESCARGAR_CDR_GRE',
+                    'guias_remision',
+                    gre.id_gre,
+                    null,
+                    { ...detalleAudGre, formato: 'ZIP' }
+                ).catch(() => {});
                 res.setHeader('Content-Type', 'application/zip');
                 res.setHeader('Content-Disposition', `attachment; filename="R-${baseName}.zip"`);
                 return res.status(200).send(zipBuf);
@@ -373,6 +418,16 @@ async function descargarArchivoSunatGre(req, res, tipoArchivo) {
                     : 'Esta GRE aún no tiene archivo XML almacenado en el sistema.'
             });
         }
+
+        registrarAuditoria(
+            pool,
+            req.usuario?.id_usuario || null,
+            esCdr ? 'DESCARGAR_CDR_GRE' : 'DESCARGAR_XML_GRE',
+            'guias_remision',
+            gre.id_gre,
+            null,
+            { ...detalleAudGre, formato: 'XML' }
+        ).catch(() => {});
 
         const filename = esCdr ? `R-${baseName}.xml` : `${baseName}.xml`;
         res.setHeader('Content-Type', 'application/xml; charset=utf-8');
@@ -696,6 +751,13 @@ const facturaController = {
     },
 
     consultarEstadoSunat: async (req, res) => {
+        const pol = obtenerPoliticaFacturacionUsuario(req.usuario);
+        if (!pol.puedeVerEstadoSunat) {
+            return res.status(403).json({
+                exito: false,
+                mensaje: 'No tienes permiso para consultar el estado técnico de SUNAT.'
+            });
+        }
         const config = await obtenerConfigEmisor(pool);
         const sunatWsdlUrl = 'https://e-factura.sunat.gob.pe/ol-ti-itcpfegem/billService?wsdl';
         const inicioMs = Date.now();
@@ -2496,6 +2558,10 @@ const facturaController = {
 
     listarNotasPedido: async (req, res) => {
         try {
+            const pol = obtenerPoliticaFacturacionUsuario(req.usuario);
+            if (!pol.puedeVerNotasPedido) {
+                return res.json({ exito: true, notas: [] });
+            }
             const params = [];
             const conds = [];
             agregarFiltrosNotaPedidoSQL(req.usuario, { aliasNp: 'np', aliasCli: 'cl', params, conds });
@@ -2676,6 +2742,13 @@ const facturaController = {
 
     obtenerDetalleNotaPedido: async (req, res) => {
         try {
+            const pol = obtenerPoliticaFacturacionUsuario(req.usuario);
+            if (!pol.puedeVerNotasPedido) {
+                return res.status(403).json({
+                    exito: false,
+                    mensaje: 'No tienes permiso para ver Notas de Pedido.'
+                });
+            }
             const { id } = req.params;
             const resNota = await pool.query(`
                 SELECT 
@@ -3522,6 +3595,13 @@ const facturaController = {
 
     consultarGreSunat: async (req, res) => {
         try {
+            const pol = obtenerPoliticaFacturacionUsuario(req.usuario);
+            if (!pol.puedeVerEstadoSunat) {
+                return res.status(403).json({
+                    exito: false,
+                    mensaje: 'No tienes permiso para consultar el estado técnico en SUNAT.'
+                });
+            }
             const id = parseInt(req.params.id, 10);
             if (!id || Number.isNaN(id)) {
                 return res.status(400).json({ exito: false, mensaje: 'ID de GRE inválido.' });
@@ -3788,6 +3868,13 @@ const facturaController = {
 
     consultarEstadoComprobanteSunat: async (req, res) => {
         try {
+            const pol = obtenerPoliticaFacturacionUsuario(req.usuario);
+            if (!pol.puedeVerEstadoSunat) {
+                return res.status(403).json({
+                    exito: false,
+                    mensaje: 'No tienes permiso para consultar el estado técnico en SUNAT.'
+                });
+            }
             const idComprobante = parseInt(req.params.id, 10);
             if (!idComprobante) {
                 return res.status(400).json({ exito: false, mensaje: 'ID de comprobante inválido.' });
@@ -3885,6 +3972,103 @@ const facturaController = {
         } catch (error) {
             console.error('Error al consultar RUC SUNAT:', error);
             return res.status(500).json({ exito: false, mensaje: 'No se pudo consultar el RUC en SUNAT.' });
+        }
+    },
+
+    registrarAuditoriaDescarga: async (req, res) => {
+        const ACCIONES_PERMITIDAS = new Set([
+            'DESCARGAR_PDF_COMPROBANTE',
+            'DESCARGAR_PDF_GRE',
+            'VER_COMPROBANTE',
+            'VER_GRE',
+            'DESCARGAR_ZIP_MENSUAL'
+        ]);
+
+        try {
+            const accion = String(req.body?.accion || '').trim().toUpperCase();
+            if (!ACCIONES_PERMITIDAS.has(accion)) {
+                return res.status(400).json({ exito: false, mensaje: 'Acción de auditoría no válida.' });
+            }
+
+            const idUsuario = req.usuario?.id_usuario || null;
+            const soloCliente = Boolean(req.usuario?.facturacion_solo_cliente);
+            const detalleInput = req.body?.detalle && typeof req.body.detalle === 'object'
+                ? req.body.detalle
+                : {};
+
+            if (accion === 'DESCARGAR_ZIP_MENSUAL') {
+                const payloadAud = {
+                    periodo: String(detalleInput.periodo || '').slice(0, 7),
+                    cantidad_comprobantes: Number(detalleInput.cantidad_comprobantes || 0),
+                    cantidad_guias: Number(detalleInput.cantidad_guias || 0),
+                    incluye_pdf: Boolean(detalleInput.incluye_pdf),
+                    incluye_xml: Boolean(detalleInput.incluye_xml),
+                    incluye_cdr: Boolean(detalleInput.incluye_cdr),
+                    archivos_ok: Number(detalleInput.archivos_ok || 0),
+                    archivos_error: Number(detalleInput.archivos_error || 0),
+                    solo_cliente: soloCliente
+                };
+                await registrarAuditoria(pool, idUsuario, accion, 'comprobantes', null, null, payloadAud);
+                return res.status(200).json({ exito: true });
+            }
+
+            const idRegistro = parseInt(req.body?.id_registro, 10);
+            if (!idRegistro || Number.isNaN(idRegistro)) {
+                return res.status(400).json({ exito: false, mensaje: 'ID de documento inválido.' });
+            }
+
+            if (accion === 'DESCARGAR_PDF_COMPROBANTE' || accion === 'VER_COMPROBANTE') {
+                const resComp = await pool.query(`
+                    SELECT c.id_comprobante, c.tipo_comprobante, c.serie, c.correlativo, c.id_ubicacion,
+                           COALESCE(c.id_ubicacion, p.id_ubicacion) AS id_ubicacion_final,
+                           COALESCE(c.cliente_numero_doc, cl_comp.numero_documento, cl.numero_documento, '') AS cliente_documento,
+                           COALESCE(c.cliente_nombre, cl_comp.razon_social_o_nombre, cl.razon_social_o_nombre, '') AS nombre_cliente,
+                           COALESCE(cl_comp.nombre_comercial, cl.nombre_comercial, '') AS cliente_comercial
+                    FROM comprobantes c
+                    LEFT JOIN pedidos p ON c.id_pedido = p.id_pedido
+                    LEFT JOIN clientes cl ON p.id_cliente = cl.id_cliente
+                    LEFT JOIN clientes cl_comp ON c.id_cliente = cl_comp.id_cliente
+                    WHERE c.id_comprobante = $1
+                `, [idRegistro]);
+                if (resComp.rows.length === 0) {
+                    return res.status(404).json({ exito: false, mensaje: 'Comprobante no encontrado.' });
+                }
+                const comp = resComp.rows[0];
+                if (!usuarioPuedeVerComprobanteRow(req.usuario, comp)) {
+                    return res.status(403).json({ exito: false, mensaje: 'No tienes permiso para acceder a este comprobante.' });
+                }
+                await registrarAuditoria(pool, idUsuario, accion, 'comprobantes', comp.id_comprobante, null, {
+                    numero: `${comp.serie}-${String(comp.correlativo).padStart(8, '0')}`,
+                    tipo_comprobante: comp.tipo_comprobante,
+                    cliente_doc: comp.cliente_documento,
+                    cliente_nombre: comp.nombre_cliente,
+                    solo_cliente: soloCliente
+                });
+                return res.status(200).json({ exito: true });
+            }
+
+            const resGre = await pool.query(
+                'SELECT id_gre, tipo_gre, serie, correlativo, destinatario_num_doc, destinatario_razon_social FROM guias_remision WHERE id_gre = $1',
+                [idRegistro]
+            );
+            if (resGre.rows.length === 0) {
+                return res.status(404).json({ exito: false, mensaje: 'Guía de Remisión no encontrada.' });
+            }
+            const gre = resGre.rows[0];
+            if (!usuarioPuedeVerGreRow(req.usuario, gre)) {
+                return res.status(403).json({ exito: false, mensaje: 'No tienes permiso para acceder a esta Guía de Remisión.' });
+            }
+            await registrarAuditoria(pool, idUsuario, accion, 'guias_remision', gre.id_gre, null, {
+                numero: `${gre.serie}-${String(gre.correlativo).padStart(8, '0')}`,
+                tipo_gre: gre.tipo_gre || 'REMITENTE',
+                destinatario_doc: gre.destinatario_num_doc || '',
+                destinatario_nombre: gre.destinatario_razon_social || '',
+                solo_cliente: soloCliente
+            });
+            return res.status(200).json({ exito: true });
+        } catch (error) {
+            console.error('Error al registrar auditoría de descarga:', error);
+            return res.status(500).json({ exito: false, mensaje: 'No se pudo registrar la auditoría.' });
         }
     },
 

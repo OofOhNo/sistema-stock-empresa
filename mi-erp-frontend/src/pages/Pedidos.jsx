@@ -1480,7 +1480,6 @@ export default function Pedidos({ usuario }) {
               {pedidoFotosModal && (
                 <div
                   className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 overflow-y-auto"
-                  onClick={() => setPedidoFotosModal(null)}
                 >
                   <div
                     className="bg-white rounded-2xl shadow-2xl max-w-2xl w-full max-h-[90vh] flex flex-col overflow-hidden"
@@ -1747,7 +1746,6 @@ export default function Pedidos({ usuario }) {
               {/* LIGHTBOX FOTO EN GRANDE */}
               {fotoEnGrande && (
                 <div
-                  onClick={() => setFotoEnGrande(null)}
                   className="fixed inset-0 z-60 bg-black/90 backdrop-blur-sm flex items-center justify-center p-4"
                 >
                   <div

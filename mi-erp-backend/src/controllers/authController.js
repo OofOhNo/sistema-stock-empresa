@@ -92,6 +92,8 @@ async function construirPayloadUsuario(usuario, loginAtMs = Date.now()) {
     const puedeVerBoletas = esAdminRol ? true : usuario.puede_ver_boletas !== false;
     const puedeVerNotasCredito = esAdminRol ? true : usuario.puede_ver_notas_credito !== false;
     const puedeVerGuias = esAdminRol ? true : usuario.puede_ver_guias !== false;
+    const puedeVerNotasPedido = esAdminRol ? true : usuario.puede_ver_notas_pedido !== false;
+    const puedeVerEstadoSunat = esAdminRol ? true : usuario.puede_ver_estado_sunat !== false;
     const puedeVerCreaSistemaOverride =
         usuario.puede_ver_crea_sistema === true ? true
             : usuario.puede_ver_crea_sistema === false ? false : null;
@@ -131,6 +133,8 @@ async function construirPayloadUsuario(usuario, loginAtMs = Date.now()) {
             puede_ver_boletas: puedeVerBoletas,
             puede_ver_notas_credito: puedeVerNotasCredito,
             puede_ver_guias: puedeVerGuias,
+            puede_ver_notas_pedido: puedeVerNotasPedido,
+            puede_ver_estado_sunat: puedeVerEstadoSunat,
             puede_ver_crea_sistema: puedeVerCreaSistemaOverride,
             telefono_whatsapp: usuario.telefono_whatsapp || null,
             duracion_sesion_minutos: duracionMin,

@@ -2,13 +2,14 @@ import { useRef, useState } from 'react';
 import { X, Printer, Truck, Download, FileDown, FileText } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { generarSvgQrString } from '../../utils/qrSunat';
-import { descargarArchivoSunat } from '../../utils/sunatDownload';
+import { descargarArchivoSunat, registrarAuditoriaDescarga } from '../../utils/sunatDownload';
 import { descargarGrePdf, imprimirGreA4 } from '../../utils/greA4Html';
 
 export default function GrePdfModal({
   guia,
   emisor = {},
   esBorrador = false,
+  ocultarEstadoTecnico = false,
   onVerComprobanteBorrador = null,
   onClose
 }) {
@@ -45,6 +46,12 @@ export default function GrePdfModal({
     setDescargandoPdf(true);
     try {
       const archivo = await descargarGrePdf(guia, emisor, { esBorrador });
+      if (!esBorrador && guia?.id_gre) {
+        registrarAuditoriaDescarga({
+          accion: 'DESCARGAR_PDF_GRE',
+          id_registro: guia.id_gre
+        });
+      }
       toast.success(`PDF descargado: ${archivo}`);
     } catch (err) {
       toast.error(err.message || 'No se pudo generar el PDF de la GRE.');
@@ -54,7 +61,7 @@ export default function GrePdfModal({
   };
 
   return (
-    <div onClick={onClose} className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 overflow-y-auto">
+    <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 overflow-y-auto">
       <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-2xl max-w-3xl w-full shadow-2xl border border-slate-200 overflow-hidden my-6">
         <div className="bg-slate-900 text-white px-6 py-4 flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center space-x-2 flex-wrap">
@@ -118,7 +125,7 @@ export default function GrePdfModal({
             </div>
           )}
 
-          {!esBorrador && (guia.estado_sunat || guia.mensaje_cdr) && (
+          {!esBorrador && !ocultarEstadoTecnico && (guia.estado_sunat || guia.mensaje_cdr) && (
             <div className={`px-3.5 py-2.5 rounded-xl border text-xs flex flex-wrap items-center justify-between gap-2 ${
               guia.estado_sunat === 'ACEPTADO'
                 ? 'bg-emerald-50 border-emerald-200 text-emerald-900'

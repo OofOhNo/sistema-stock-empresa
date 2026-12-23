@@ -81,6 +81,8 @@ function obtenerPoliticaFacturacionUsuario(usuario = {}) {
             puedeVerBoletas: true,
             puedeVerNotasCredito: true,
             puedeVerGuias: true,
+            puedeVerNotasPedido: true,
+            puedeVerEstadoSunat: true,
             tiposComprobantePermitidos: ['01', '03', '07', '08']
         };
     }
@@ -100,6 +102,8 @@ function obtenerPoliticaFacturacionUsuario(usuario = {}) {
     const puedeVerBoletas = usuario.puede_ver_boletas !== false;
     const puedeVerNotasCredito = usuario.puede_ver_notas_credito !== false;
     const puedeVerGuias = usuario.puede_ver_guias !== false;
+    const puedeVerNotasPedido = usuario.puede_ver_notas_pedido !== false;
+    const puedeVerEstadoSunat = usuario.puede_ver_estado_sunat !== false;
 
     const tiposComprobantePermitidos = [];
     if (puedeVerFacturas) {
@@ -124,6 +128,8 @@ function obtenerPoliticaFacturacionUsuario(usuario = {}) {
         puedeVerBoletas,
         puedeVerNotasCredito,
         puedeVerGuias,
+        puedeVerNotasPedido,
+        puedeVerEstadoSunat,
         tiposComprobantePermitidos
     };
 }
@@ -265,7 +271,7 @@ function coincideClienteEnMemoria(pol, { doc, razon, comercial }) {
 function usuarioPuedeVerComprobanteRow(usuario, row) {
     const pol = obtenerPoliticaFacturacionUsuario(usuario);
     if (pol.esAdmin) return true;
-    if (!row) return false;
+    if (!row || !pol.puedeVerNotasPedido) return false;
     const tipo = String(row.tipo_comprobante || '');
     if (!pol.tiposComprobantePermitidos.includes(tipo)) return false;
 
@@ -303,7 +309,7 @@ function usuarioPuedeVerGreRow(usuario, row) {
 function usuarioPuedeVerNotaPedidoRow(usuario, row) {
     const pol = obtenerPoliticaFacturacionUsuario(usuario);
     if (pol.esAdmin) return true;
-    if (!row) return false;
+    if (!row || !pol.puedeVerNotasPedido) return false;
     if (pol.soloCliente) {
         return coincideClienteEnMemoria(pol, {
             doc: row.cliente_documento || row.cliente_documento_bd,
@@ -319,6 +325,20 @@ function usuarioPuedeVerNotaPedidoRow(usuario, row) {
     return true;
 }
 
+/**
+ * Fuerza modo solo lectura en servidor para cuentas con `facturacion_solo_cliente = true`,
+ * incluso si el rol del usuario conserva marcado `puede_editar = true` por error.
+ */
+function bloquearClientesEscrituraFacturacion(req, res, next) {
+    if (!esAdminCentral(req.usuario) && Boolean(req.usuario?.facturacion_solo_cliente)) {
+        return res.status(403).json({
+            exito: false,
+            mensaje: 'Las cuentas de cliente son de solo lectura y no pueden emitir, modificar ni eliminar comprobantes o guías.'
+        });
+    }
+    return next();
+}
+
 module.exports = {
     esAdminCentral,
     normalizarDocumento,
@@ -331,5 +351,6 @@ module.exports = {
     agregarFiltrosNotaPedidoSQL,
     usuarioPuedeVerComprobanteRow,
     usuarioPuedeVerGreRow,
-    usuarioPuedeVerNotaPedidoRow
+    usuarioPuedeVerNotaPedidoRow,
+    bloquearClientesEscrituraFacturacion
 };

@@ -4,7 +4,7 @@ import api from '../api';
 import {
   DollarSign, ShoppingCart, Package, ArrowUpRight, Clock,
   BarChart3, TrendingUp, CalendarDays, RefreshCw, ChevronRight,
-  BellRing, CheckCircle2, AlertTriangle, Sparkles, ArrowRight
+  BellRing, CheckCircle2, AlertTriangle, Sparkles, ArrowRight, FileText
 } from 'lucide-react';
 
 function GraficoBarras({ titulo, subtitulo, datos, keyEtiqueta, keyTotal, colorPrimario = 'indigo' }) {
@@ -340,7 +340,9 @@ export default function Dashboard({ usuario, setVistaActual }) {
         <div>
           <h2 className="text-2xl font-bold text-blue-950">¡Hola, {usuario?.nombre || 'Bienvenido'}! 👋</h2>
           <p className="text-slate-500 mt-1 text-sm">
-            {puedeVerPedidos ? (
+            {esSoloCliente && puedeVerFacturacion ? (
+              'Accede directamente a tus facturas, comprobantes y descargas en PDF, XML o CDR.'
+            ) : puedeVerPedidos ? (
               <>
                 Resumen rápido de hoy. Tienes{' '}
                 <span className="font-bold text-indigo-600">
@@ -352,10 +354,51 @@ export default function Dashboard({ usuario, setVistaActual }) {
               'Selecciona cualquier sección del menú de la izquierda para comenzar.'
             )}
           </p>
+          {esSoloCliente && puedeVerFacturacion && (() => {
+            const filtros = Array.isArray(usuario?.facturacion_filtros_clientes) && usuario.facturacion_filtros_clientes.length > 0
+              ? usuario.facturacion_filtros_clientes
+              : (usuario?.facturacion_filtro_razon_social || usuario?.facturacion_filtro_ruc)
+                ? [{ razon_social: usuario.facturacion_filtro_razon_social, ruc: usuario.facturacion_filtro_ruc }]
+                : [];
+            if (filtros.length === 0) return null;
+            return (
+              <div className="flex flex-wrap items-center gap-1.5 mt-3">
+                {filtros.map((f, idx) => (
+                  <span
+                    key={`${f.ruc}-${f.razon_social}-${idx}`}
+                    className="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-900 border border-indigo-200 text-[11px] font-bold"
+                  >
+                    {f.razon_social || 'Empresa autorizada'}{f.ruc ? ` · RUC ${f.ruc}` : ''}
+                  </span>
+                ))}
+              </div>
+            );
+          })()}
         </div>
 
+        {esSoloCliente && puedeVerFacturacion && (
+          <button
+            type="button"
+            onClick={() => setVistaActual?.('facturacion')}
+            className="w-full sm:w-auto inline-flex items-center justify-center gap-2.5 px-6 py-3.5 rounded-2xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-extrabold shadow-lg shadow-indigo-600/25 transition-all cursor-pointer shrink-0"
+          >
+            <FileText size={18} />
+            <span>Ir a mis Facturas</span>
+            <ArrowRight size={17} />
+          </button>
+        )}
+
         {puedeVerGraficos && (
-          <div className="flex bg-slate-100 p-1 rounded-xl shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setVistaActual?.('facturacion')}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-xs transition-all cursor-pointer"
+            >
+              <FileText size={15} />
+              <span>Ir a Facturas</span>
+            </button>
+            <div className="flex bg-slate-100 p-1 rounded-xl shrink-0">
             <button
               type="button"
               onClick={() => setSubTab('resumen')}
@@ -381,6 +424,7 @@ export default function Dashboard({ usuario, setVistaActual }) {
               <BarChart3 size={15} className="text-indigo-600" />
               <span>Gráficos de Facturación</span>
             </button>
+          </div>
           </div>
         )}
       </div>

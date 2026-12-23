@@ -353,10 +353,17 @@ function construirPayloadApisperuComprobante({
             sumInafectas += mtoBase;
         }
 
+        const unidadCod = normalizarUnidadSunat(it.unidad_de_medida || it.codigo_unidad_sunat, 'NIU');
+        const pesoNum = Number(it.peso || 0);
+        const descBase = String(it.descripcion || 'PRODUCTO').trim();
+        const descFinal = (unidadCod !== 'KGM' && pesoNum > 0 && !descBase.toLowerCase().includes('kg'))
+            ? `${descBase} (Peso: ${pesoNum.toFixed(2)} kg)`
+            : descBase;
+
         return {
             codProducto: String(it.codigo || it.sku || 'PROD').slice(0, 30),
-            unidad: normalizarUnidadSunat(it.unidad_de_medida || it.codigo_unidad_sunat, 'NIU'),
-            descripcion: String(it.descripcion || 'PRODUCTO').trim().slice(0, 250),
+            unidad: unidadCod,
+            descripcion: descFinal.slice(0, 250),
             cantidad: +cant.toFixed(4),
             mtoValorUnitario: +valorUnit.toFixed(6),
             mtoValorVenta: mtoBase,

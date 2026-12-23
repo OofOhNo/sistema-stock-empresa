@@ -782,7 +782,6 @@ export default function Calidad({ usuario }) {
       {/* MODAL DOCUMENTO OFICIAL A4 (GENÉRICO Y FÁCILMENTE CERRABLE) */}
       {modalVerOficial && (
         <div
-          onClick={() => setModalVerOficial(null)}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-2 sm:p-4 overflow-y-auto"
         >
           <div
@@ -946,7 +945,6 @@ export default function Calidad({ usuario }) {
       {/* Modal Emitir Certificado */}
       {modalNuevo && puedeEditarCalidad && (
         <div
-          onClick={() => !guardando && setModalNuevo(false)}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 overflow-y-auto"
         >
           <div
@@ -1293,7 +1291,6 @@ export default function Calidad({ usuario }) {
       {/* Modal Editar Certificado */}
       {modalEditar && puedeEditarCalidad && (
         <div
-          onClick={() => !guardando && setModalEditar(null)}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4"
         >
           <div
@@ -1410,7 +1407,6 @@ export default function Calidad({ usuario }) {
       {/* Modal Confirmar Eliminación */}
       {certificadoAEliminar && puedeEditarCalidad && (
         <div
-          onClick={() => !eliminando && setCertificadoAEliminar(null)}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4"
         >
           <div

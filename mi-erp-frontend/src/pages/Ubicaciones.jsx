@@ -522,7 +522,6 @@ export default function Ubicaciones({ usuario, onPermisosActualizados }) {
           {/* Modal Crear / Editar */}
           {modalAbierto && puedeEditarUbicaciones && (
             <div
-              onClick={() => !guardando && cerrarModal()}
               className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4"
             >
               <div
@@ -636,7 +635,6 @@ export default function Ubicaciones({ usuario, onPermisosActualizados }) {
           {/* Modal Confirmar Eliminación */}
           {ubicacionAEliminar && puedeEditarUbicaciones && (
             <div
-              onClick={() => !eliminando && setUbicacionAEliminar(null)}
               className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4"
             >
               <div

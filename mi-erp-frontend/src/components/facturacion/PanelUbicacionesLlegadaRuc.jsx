@@ -4,7 +4,8 @@ import { Loader2, MapPin, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import {
   consultarPuntosLlegadaRucApi,
   eliminarPuntoLlegadaRucApi,
-  guardarPuntoLlegadaRucApi
+  guardarPuntoLlegadaRucApi,
+  parsearEstablecimientosSunat
 } from './greUtils';
 
 /**
@@ -16,6 +17,9 @@ export default function PanelUbicacionesLlegadaRuc({ ruc = '', soloLectura = fal
   const [meta, setMeta] = useState({ tiene_token_anexos: false });
   const [cargando, setCargando] = useState(false);
   const [abiertoNuevo, setAbiertoNuevo] = useState(false);
+  const [abiertoPegar, setAbiertoPegar] = useState(false);
+  const [textoSunat, setTextoSunat] = useState('');
+  const [importandoSunat, setImportandoSunat] = useState(false);
   const [guardando, setGuardando] = useState(false);
   const [eliminandoId, setEliminandoId] = useState(null);
   const [nuevo, setNuevo] = useState({
@@ -81,6 +85,34 @@ export default function PanelUbicacionesLlegadaRuc({ ruc = '', soloLectura = fal
     }
   };
 
+  const handleImportarSunat = async () => {
+    const lista = parsearEstablecimientosSunat(textoSunat);
+    if (lista.length === 0) {
+      return toast.error('No se reconocieron establecimientos. Pega las filas de SUNAT con Tipo, Ubigeo (6 díg.) y Domicilio.');
+    }
+    setImportandoSunat(true);
+    let ok = 0;
+    try {
+      for (const item of lista) {
+        await guardarPuntoLlegadaRucApi({
+          ruc: rucLimpio,
+          tipo: item.tipo,
+          ubigeo: item.ubigeo,
+          direccion: item.direccion
+        });
+        ok += 1;
+      }
+      toast.success(`${ok} ubicación${ok === 1 ? '' : 'es'} importada${ok === 1 ? '' : 's'} correctamente.`);
+      setTextoSunat('');
+      setAbiertoPegar(false);
+      await recargar();
+    } catch (err) {
+      toast.error(err.response?.data?.mensaje || `Se importaron ${ok} de ${lista.length} ubicaciones.`);
+    } finally {
+      setImportandoSunat(false);
+    }
+  };
+
   const handleEliminar = async (pt) => {
     if (!pt?.id_punto_llegada) return;
     setEliminandoId(pt.id_punto_llegada);
@@ -114,17 +146,64 @@ export default function PanelUbicacionesLlegadaRuc({ ruc = '', soloLectura = fal
             <RefreshCw size={12} className={cargando ? 'animate-spin' : ''} />
           </button>
           {!soloLectura && (
-            <button
-              type="button"
-              onClick={() => setAbiertoNuevo((v) => !v)}
-              className="px-2.5 py-1 bg-sky-600 hover:bg-sky-700 text-white rounded-lg font-bold inline-flex items-center gap-1 cursor-pointer"
-            >
-              <Plus size={12} />
-              <span>{abiertoNuevo ? 'Cerrar' : 'Agregar sucursal'}</span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setAbiertoPegar((v) => !v);
+                  setAbiertoNuevo(false);
+                }}
+                className="px-2.5 py-1 bg-white hover:bg-sky-100 text-sky-800 border border-sky-300 rounded-lg font-bold cursor-pointer"
+              >
+                {abiertoPegar ? 'Cerrar' : 'Pegar de SUNAT'}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAbiertoNuevo((v) => !v);
+                  setAbiertoPegar(false);
+                }}
+                className="px-2.5 py-1 bg-sky-600 hover:bg-sky-700 text-white rounded-lg font-bold inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Plus size={12} />
+                <span>{abiertoNuevo ? 'Cerrar' : 'Agregar sucursal'}</span>
+              </button>
+            </>
           )}
         </div>
       </div>
+
+      {abiertoPegar && !soloLectura && (
+        <div className="p-2.5 bg-white border border-sky-200 rounded-lg space-y-2">
+          <p className="text-[11px] text-slate-600 leading-snug">
+            Copia las filas de la tabla <strong>Establecimientos</strong> desde el portal SUNAT y pégalas aquí (detecta automáticamente Tipo, Ubigeo de 6 dígitos y Domicilio):
+          </p>
+          <textarea
+            rows={4}
+            value={textoSunat}
+            onChange={(e) => setTextoSunat(e.target.value)}
+            placeholder={'DOMICILIO FISCAL\t211101\tJR. LAMPA NRO. 321 PUNO - SAN ROMAN - JULIACA\nVIKINGOS GRILL\t040126\tCAL. FELIPE TAMASO MARINETTI MZ. 10 LOTE. 10 AREQUIPA - YANAHUARA'}
+            className="w-full p-2 border border-slate-300 rounded-lg text-[11px] font-mono bg-slate-50 focus:bg-white outline-none focus:ring-2 focus:ring-sky-500"
+          />
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setAbiertoPegar(false)}
+              className="px-2.5 py-1 text-slate-500 hover:bg-slate-100 rounded-lg font-semibold cursor-pointer"
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              disabled={importandoSunat}
+              onClick={() => void handleImportarSunat()}
+              className="px-3 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-bold cursor-pointer disabled:opacity-50"
+            >
+              {importandoSunat ? 'Importando...' : 'Importar establecimientos'}
+            </button>
+          </div>
+        </div>
+      )}
 
       {abiertoNuevo && !soloLectura && (
         <div className="p-2.5 bg-white border border-sky-200 rounded-lg space-y-2">
@@ -210,7 +289,7 @@ export default function PanelUbicacionesLlegadaRuc({ ruc = '', soloLectura = fal
 
       {!meta.tiene_token_anexos && (
         <p className="text-[10px] text-sky-800 leading-relaxed">
-          SUNAT público solo devuelve el Domicilio Fiscal principal. Agrega aquí todas las sucursales/anexos del cliente para que aparezcan en tus Guías de Remisión (o configura el Token RUC v2 en Facturación → Config. SUNAT).
+          SUNAT no ofrece API gratuita sin token para establecimientos anexos; solo devuelve el Domicilio Fiscal principal. Usa <strong>Pegar de SUNAT</strong> o <strong>Agregar sucursal</strong> aquí, o configura un token de <strong>apiperu.dev / apis.net.pe v2</strong> en Facturación → Config. SUNAT para traerlos automáticamente.
         </p>
       )}
     </div>

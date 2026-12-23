@@ -250,6 +250,8 @@ const usuarioController = {
             puede_ver_boletas,
             puede_ver_notas_credito,
             puede_ver_guias,
+            puede_ver_notas_pedido,
+            puede_ver_estado_sunat,
             puede_ver_crea_sistema
         } = req.body;
         const solicitante = req.usuario;
@@ -261,6 +263,8 @@ const usuarioController = {
                        u.facturacion_solo_cliente, u.facturacion_filtro_ruc, u.facturacion_filtro_razon_social,
                        COALESCE(u.facturacion_filtros_clientes, '[]'::jsonb) AS facturacion_filtros_clientes,
                        u.puede_ver_facturas, u.puede_ver_boletas, u.puede_ver_notas_credito, u.puede_ver_guias,
+                       COALESCE(u.puede_ver_notas_pedido, true) AS puede_ver_notas_pedido,
+                       COALESCE(u.puede_ver_estado_sunat, true) AS puede_ver_estado_sunat,
                        u.puede_ver_crea_sistema,
                        r.nombre AS nombre_rol, ub.nombre AS nombre_ubicacion
                 FROM usuarios u
@@ -323,6 +327,8 @@ const usuarioController = {
                     puede_ver_boletas,
                     puede_ver_notas_credito,
                     puede_ver_guias,
+                    puede_ver_notas_pedido,
+                    puede_ver_estado_sunat,
                     puede_ver_crea_sistema
                 }
             );
@@ -358,6 +364,8 @@ const usuarioController = {
                         puede_ver_boletas: usuarioAnterior.puede_ver_boletas,
                         puede_ver_notas_credito: usuarioAnterior.puede_ver_notas_credito,
                         puede_ver_guias: usuarioAnterior.puede_ver_guias,
+                        puede_ver_notas_pedido: usuarioAnterior.puede_ver_notas_pedido,
+                        puede_ver_estado_sunat: usuarioAnterior.puede_ver_estado_sunat,
                         puede_ver_crea_sistema: usuarioAnterior.puede_ver_crea_sistema
                     },
                     {
@@ -371,6 +379,8 @@ const usuarioController = {
                         puede_ver_boletas: actualizado.puede_ver_boletas,
                         puede_ver_notas_credito: actualizado.puede_ver_notas_credito,
                         puede_ver_guias: actualizado.puede_ver_guias,
+                        puede_ver_notas_pedido: actualizado.puede_ver_notas_pedido,
+                        puede_ver_estado_sunat: actualizado.puede_ver_estado_sunat,
                         puede_ver_crea_sistema: actualizado.puede_ver_crea_sistema
                     }
                 );
@@ -724,6 +734,8 @@ const usuarioController = {
             puede_ver_boletas,
             puede_ver_notas_credito,
             puede_ver_guias,
+            puede_ver_notas_pedido,
+            puede_ver_estado_sunat,
             puede_ver_crea_sistema
         } = req.body;
         const rol_id = req.body.rol_id ?? req.body.id_rol;
@@ -787,6 +799,8 @@ const usuarioController = {
                 puede_ver_boletas: puede_ver_boletas !== false,
                 puede_ver_notas_credito: puede_ver_notas_credito !== false,
                 puede_ver_guias: puede_ver_guias !== false,
+                puede_ver_notas_pedido: puede_ver_notas_pedido !== false,
+                puede_ver_estado_sunat: puede_ver_estado_sunat !== false,
                 puede_ver_crea_sistema:
                     puede_ver_crea_sistema === true ? true
                         : puede_ver_crea_sistema === false ? false : null

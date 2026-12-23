@@ -47,6 +47,8 @@ export default function ModalAccesoFacturacionUsuario({
   const [puedeVerBoletas, setPuedeVerBoletas] = useState(() => usuario?.puede_ver_boletas !== false);
   const [puedeVerNotasCredito, setPuedeVerNotasCredito] = useState(() => usuario?.puede_ver_notas_credito !== false);
   const [puedeVerGuias, setPuedeVerGuias] = useState(() => usuario?.puede_ver_guias !== false);
+  const [puedeVerNotasPedido, setPuedeVerNotasPedido] = useState(() => usuario?.puede_ver_notas_pedido !== false);
+  const [puedeVerEstadoSunat, setPuedeVerEstadoSunat] = useState(() => usuario?.puede_ver_estado_sunat !== false);
   const [puedeVerCreaSistema, setPuedeVerCreaSistema] = useState(() => {
     if (usuario?.puede_ver_crea_sistema === true) return 'SI';
     if (usuario?.puede_ver_crea_sistema === false) return 'NO';
@@ -109,8 +111,12 @@ export default function ModalAccesoFacturacionUsuario({
 
   const handleToggleSoloCliente = (activo) => {
     setSoloCliente(activo);
-    if (activo && seccionFacturacion === 'AMBAS') {
-      setSeccionFacturacion('CONSULTA');
+    if (activo) {
+      if (seccionFacturacion === 'AMBAS') {
+        setSeccionFacturacion('CONSULTA');
+      }
+      setPuedeVerNotasPedido(false);
+      setPuedeVerEstadoSunat(false);
     }
   };
 
@@ -144,6 +150,8 @@ export default function ModalAccesoFacturacionUsuario({
         puede_ver_boletas: esCuentaAdmin ? true : puedeVerBoletas,
         puede_ver_notas_credito: esCuentaAdmin ? true : puedeVerNotasCredito,
         puede_ver_guias: esCuentaAdmin ? true : puedeVerGuias,
+        puede_ver_notas_pedido: esCuentaAdmin ? true : puedeVerNotasPedido,
+        puede_ver_estado_sunat: esCuentaAdmin ? true : puedeVerEstadoSunat,
         puede_ver_crea_sistema:
           puedeVerCreaSistema === 'SI' ? true
             : puedeVerCreaSistema === 'NO' ? false : null
@@ -198,7 +206,6 @@ export default function ModalAccesoFacturacionUsuario({
   return (
     <div
       className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
-      onClick={onClose}
     >
       <div
         className="bg-white rounded-3xl max-w-2xl w-full shadow-2xl border border-slate-200 overflow-hidden max-h-[92vh] flex flex-col"
@@ -452,6 +459,63 @@ export default function ModalAccesoFacturacionUsuario({
                   </button>
                 );
               })}
+            </div>
+          </div>
+
+          {/* 3.5. Opciones de vista limpia (ocultar elementos internos/técnicos) */}
+          <div className="space-y-2.5">
+            <label className="block font-bold text-slate-700 uppercase tracking-wider">
+              Elementos internos y técnicos (Vista limpia para clientes)
+            </label>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                disabled={esCuentaAdmin || guardando}
+                onClick={() => setPuedeVerNotasPedido((v) => !v)}
+                className={`p-3 rounded-xl border text-left flex items-center justify-between gap-2 transition cursor-pointer disabled:opacity-70 disabled:cursor-not-allowed ${
+                  (esCuentaAdmin ? true : puedeVerNotasPedido)
+                    ? 'bg-emerald-50/70 border-emerald-300 text-emerald-950'
+                    : 'bg-slate-50 border-slate-200 text-slate-500 hover:bg-slate-100'
+                }`}
+              >
+                <div className="min-w-0">
+                  <div className="font-bold text-xs">Pestaña Notas de Pedido</div>
+                  <div className="text-[11px] opacity-80">Documentos internos previos a factura</div>
+                </div>
+                <span
+                  className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 ${
+                    (esCuentaAdmin ? true : puedeVerNotasPedido)
+                      ? 'bg-emerald-600 border-emerald-600 text-white'
+                      : 'bg-white border-slate-300 text-transparent'
+                  }`}
+                >
+                  <Check size={13} />
+                </span>
+              </button>
+              <button
+                type="button"
+                disabled={esCuentaAdmin || guardando}
+                onClick={() => setPuedeVerEstadoSunat((v) => !v)}
+                className={`p-3 rounded-xl border text-left flex items-center justify-between gap-2 transition cursor-pointer disabled:opacity-70 disabled:cursor-not-allowed ${
+                  (esCuentaAdmin ? true : puedeVerEstadoSunat)
+                    ? 'bg-emerald-50/70 border-emerald-300 text-emerald-950'
+                    : 'bg-slate-50 border-slate-200 text-slate-500 hover:bg-slate-100'
+                }`}
+              >
+                <div className="min-w-0">
+                  <div className="font-bold text-xs">Estado técnico SUNAT</div>
+                  <div className="text-[11px] opacity-80">Barra de conexión, Sandbox/APIsPERU y CDR técnico</div>
+                </div>
+                <span
+                  className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 ${
+                    (esCuentaAdmin ? true : puedeVerEstadoSunat)
+                      ? 'bg-emerald-600 border-emerald-600 text-white'
+                      : 'bg-white border-slate-300 text-transparent'
+                  }`}
+                >
+                  <Check size={13} />
+                </span>
+              </button>
             </div>
           </div>
 

@@ -1171,58 +1171,110 @@ async function consultarPuntosLlegadaDetallado(dbPool, rucRaw, options = {}) {
             }
         }
 
-        // Si hay token configurado para anexos v2, consultar establecimientos anexos
+        // Si hay token configurado para anexos (apiperu.dev o apis.net.pe v2), consultar establecimientos anexos SUNAT
         if (tokenV2) {
-            try {
-                const ctrl2 = new AbortController();
-                const timer2 = setTimeout(() => ctrl2.abort(), 5000);
-                const respAnexos = await fetch(`https://api.apis.net.pe/v2/sunat/ruc/anexos?numero=${encodeURIComponent(ruc)}`, {
-                    headers: { Authorization: `Bearer ${tokenV2}` },
-                    signal: ctrl2.signal
-                });
-                clearTimeout(timer2);
-                if (respAnexos.ok) {
-                    anexosSunatOk = true;
-                    const listaAnexos = await respAnexos.json();
-                    const arr = Array.isArray(listaAnexos)
-                        ? listaAnexos
-                        : (listaAnexos?.anexos || listaAnexos?.data || []);
-                    for (let i = 0; i < arr.length; i += 1) {
-                        const ax = arr[i] || {};
-                        const dirAx = [
-                            ax.direccion || ax.domicilio || '',
-                            ax.departamento || '',
-                            ax.provincia || '',
-                            ax.distrito || ''
-                        ]
+            const guardarAnexosLista = async (arr) => {
+                let guardados = 0;
+                for (let i = 0; i < arr.length; i += 1) {
+                    const ax = arr[i] || {};
+                    const estadoAx = String(ax.estado || '').trim().toUpperCase();
+                    if (estadoAx && estadoAx.includes('BAJA')) continue;
+                    const dirBaseAx = String(ax.direccion || ax.domicilio || '').trim();
+                    if (!dirBaseAx) continue;
+                    const yaIncluyeUb = (ax.distrito && dirBaseAx.toUpperCase().includes(String(ax.distrito).toUpperCase()));
+                    const locAx = yaIncluyeUb
+                        ? ''
+                        : [ax.departamento, ax.provincia, ax.distrito]
                             .map((s) => String(s || '').trim())
                             .filter((s) => s && s !== '-')
-                            .join(' ');
-                        if (dirAx) {
-                            await dbPool.query(`
-                                INSERT INTO gre_puntos_llegada_cliente (
-                                    ruc, codigo_anexo, tipo, ubigeo, direccion,
-                                    departamento, provincia, distrito, origen
-                                )
-                                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'SUNAT_ANEXO')
-                                ON CONFLICT (ruc, direccion) DO UPDATE SET
-                                    ubigeo = COALESCE(NULLIF(EXCLUDED.ubigeo, ''), gre_puntos_llegada_cliente.ubigeo),
-                                    tipo = EXCLUDED.tipo;
-                            `, [
-                                ruc,
-                                String(ax.codigo || `ANX${i + 1}`),
-                                String(ax.tipoEstablecimiento || ax.tipo_establecimiento || ax.tipo || 'ESTABLECIMIENTO ANEXO'),
-                                String(ax.ubigeo || ax.codigo_ubigeo || ''),
-                                dirAx,
-                                String(ax.departamento || ''),
-                                String(ax.provincia || ''),
-                                String(ax.distrito || '')
-                            ]);
+                            .join(' - ');
+                    const dirAx = [dirBaseAx, locAx].filter(Boolean).join(' ');
+                    const ubigeoAx = String(
+                        ax.ubigeo || ax.codigo_ubigeo || ax.codigo_distrito || ax.ubigeo_sunat || ''
+                    ).replace(/\D/g, '').slice(0, 6);
+                    await dbPool.query(`
+                        INSERT INTO gre_puntos_llegada_cliente (
+                            ruc, codigo_anexo, tipo, ubigeo, direccion,
+                            departamento, provincia, distrito, origen
+                        )
+                        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'SUNAT_ANEXO')
+                        ON CONFLICT (ruc, direccion) DO UPDATE SET
+                            ubigeo = COALESCE(NULLIF(EXCLUDED.ubigeo, ''), gre_puntos_llegada_cliente.ubigeo),
+                            tipo = EXCLUDED.tipo;
+                    `, [
+                        ruc,
+                        String(ax.codigo || ax.codigo_tipo_est || ax.codigo_anexo || `ANX${i + 1}`).slice(0, 20),
+                        String(ax.tipoEstablecimiento || ax.tipo_establecimiento || ax.tipo || 'ESTABLECIMIENTO ANEXO').slice(0, 80),
+                        ubigeoAx,
+                        dirAx,
+                        String(ax.departamento || ''),
+                        String(ax.provincia || ''),
+                        String(ax.distrito || '')
+                    ]);
+                    guardados += 1;
+                }
+                return guardados;
+            };
+
+            // 4a. Intentar ApiPeruDev (POST /ruc-establecimientos-anexos)
+            const urlsApiPeruDev = [
+                'https://api.apiperu.dev/ruc-establecimientos-anexos',
+                'https://apiperu.dev/api/ruc-establecimientos-anexos'
+            ];
+            for (const urlAnx of urlsApiPeruDev) {
+                if (anexosSunatOk) break;
+                try {
+                    const ctrlDev = new AbortController();
+                    const timerDev = setTimeout(() => ctrlDev.abort(), 5500);
+                    const respDev = await fetch(urlAnx, {
+                        method: 'POST',
+                        headers: {
+                            Authorization: `Bearer ${tokenV2}`,
+                            'Content-Type': 'application/json',
+                            Accept: 'application/json'
+                        },
+                        body: JSON.stringify({ ruc }),
+                        signal: ctrlDev.signal
+                    });
+                    clearTimeout(timerDev);
+                    if (respDev.ok) {
+                        const dataDev = await respDev.json();
+                        const arrDev = Array.isArray(dataDev)
+                            ? dataDev
+                            : (dataDev?.data?.establecimientos || dataDev?.establecimientos || dataDev?.data?.anexos || dataDev?.anexos || (Array.isArray(dataDev?.data) ? dataDev.data : []));
+                        if (Array.isArray(arrDev) && arrDev.length > 0) {
+                            await guardarAnexosLista(arrDev);
+                            anexosSunatOk = true;
                         }
                     }
+                } catch {
+                    // Probar siguiente proveedor
                 }
-            } catch {
-                // Continuar con los ya almacenados
+            }
+
+            // 4b. Intentar apis.net.pe v2 si ApiPeruDev no respondió
+            if (!anexosSunatOk) {
+                try {
+                    const ctrl2 = new AbortController();
+                    const timer2 = setTimeout(() => ctrl2.abort(), 5000);
+                    const respAnexos = await fetch(`https://api.apis.net.pe/v2/sunat/ruc/anexos?numero=${encodeURIComponent(ruc)}`, {
+                        headers: { Authorization: `Bearer ${tokenV2}` },
+                        signal: ctrl2.signal
+                    });
+                    clearTimeout(timer2);
+                    if (respAnexos.ok) {
+                        const listaAnexos = await respAnexos.json();
+                        const arr = Array.isArray(listaAnexos)
+                            ? listaAnexos
+                            : (listaAnexos?.anexos || listaAnexos?.data || []);
+                        if (Array.isArray(arr) && arr.length > 0) {
+                            await guardarAnexosLista(arr);
+                            anexosSunatOk = true;
+                        }
+                    }
+                } catch {
+                    // Continuar con los ya almacenados
+                }
             }
         }
     }

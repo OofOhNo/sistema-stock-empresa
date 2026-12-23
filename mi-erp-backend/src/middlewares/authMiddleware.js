@@ -41,6 +41,8 @@ async function obtenerEstadoSesionUsuario(idUsuario) {
                COALESCE(u.puede_ver_boletas, true) AS puede_ver_boletas,
                COALESCE(u.puede_ver_notas_credito, true) AS puede_ver_notas_credito,
                COALESCE(u.puede_ver_guias, true) AS puede_ver_guias,
+               COALESCE(u.puede_ver_notas_pedido, true) AS puede_ver_notas_pedido,
+               COALESCE(u.puede_ver_estado_sunat, true) AS puede_ver_estado_sunat,
                u.puede_ver_crea_sistema,
                COALESCE(u.puede_ver_celulares, false) AS puede_ver_celulares,
                r.duracion_sesion_minutos,
@@ -157,6 +159,8 @@ const verificarToken = async (req, res, next) => {
         puede_ver_boletas: nombreRolActual === 'Admin Central' ? true : estadoUsuario?.puede_ver_boletas !== false,
         puede_ver_notas_credito: nombreRolActual === 'Admin Central' ? true : estadoUsuario?.puede_ver_notas_credito !== false,
         puede_ver_guias: nombreRolActual === 'Admin Central' ? true : estadoUsuario?.puede_ver_guias !== false,
+        puede_ver_notas_pedido: nombreRolActual === 'Admin Central' ? true : estadoUsuario?.puede_ver_notas_pedido !== false,
+        puede_ver_estado_sunat: nombreRolActual === 'Admin Central' ? true : estadoUsuario?.puede_ver_estado_sunat !== false,
         puede_ver_crea_sistema:
             estadoUsuario?.puede_ver_crea_sistema === true ? true
                 : estadoUsuario?.puede_ver_crea_sistema === false ? false : null,

@@ -101,3 +101,54 @@ export async function eliminarPuntoLlegadaRucApi(idPunto) {
   const res = await api.delete(`/facturacion/gre/puntos-llegada/${idPunto}`);
   return res.data;
 }
+
+/**
+ * Parsea filas copiadas de la tabla "Establecimientos" del portal SUNAT
+ * (ej: `DOMICILIO FISCAL\t211101\tJR. LAMPA...` o texto separado por espacios alrededor de un ubigeo de 6 dígitos).
+ */
+export function parsearEstablecimientosSunat(texto = '') {
+  const raw = String(texto || '').trim();
+  if (!raw) return [];
+
+  // Reconstruir filas que SUNAT copia con saltos de línea dentro de la dirección
+  const lineas = raw
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .filter((l) => !/^tipo\s+ubigeo\s+domicilio/i.test(l));
+
+  const resultados = [];
+  let actual = null;
+
+  const pushActual = () => {
+    if (actual && actual.direccion.trim()) {
+      resultados.push({
+        tipo: actual.tipo.trim() || 'SUCURSAL / ANEXO',
+        ubigeo: actual.ubigeo.trim(),
+        direccion: actual.direccion.replace(/\s+/g, ' ').trim()
+      });
+    }
+    actual = null;
+  };
+
+  for (const linea of lineas) {
+    const matchTab = linea.match(/^([^\t]+)\t+(\d{6})\t+(.+)$/);
+    if (matchTab) {
+      pushActual();
+      actual = { tipo: matchTab[1], ubigeo: matchTab[2], direccion: matchTab[3] };
+      continue;
+    }
+    const matchEspacio = linea.match(/^(.+?)\s+(\d{6})\s+(.+)$/);
+    if (matchEspacio) {
+      pushActual();
+      actual = { tipo: matchEspacio[1], ubigeo: matchEspacio[2], direccion: matchEspacio[3] };
+      continue;
+    }
+    if (actual) {
+      actual.direccion = `${actual.direccion} ${linea}`;
+    }
+  }
+  pushActual();
+
+  return resultados;
+}

@@ -7,7 +7,7 @@ import {
   X, Printer, Eye, Loader2, Settings, Download, CheckCircle2,
   Trash2, Layers, Tag, CreditCard, ChevronRight,
   ShieldAlert, Lock, Unlock, ShoppingBag, Zap, Banknote, Minus,
-  Truck, Bot, AlertTriangle, Wifi, WifiOff, FileMinus2, PenLine, FileDown
+  Truck, Bot, AlertTriangle, Wifi, WifiOff, FileMinus2, PenLine, FileDown, Archive
 } from 'lucide-react';
 import SeccionGreFactura from '../components/facturacion/SeccionGreFactura';
 import SelectorDecreceStock from '../components/facturacion/SelectorDecreceStock';
@@ -17,11 +17,15 @@ import GrePdfModal from '../components/facturacion/GrePdfModal';
 import ModalGreSuelta from '../components/facturacion/ModalGreSuelta';
 import PanelBoletasAutomaticas from '../components/facturacion/PanelBoletasAutomaticas';
 import ModalComprobanteA4 from '../components/facturacion/ModalComprobanteA4';
+import ModalPaqueteMensualZip from '../components/facturacion/ModalPaqueteMensualZip';
 import ModalAnularComprobanteNC from '../components/facturacion/ModalAnularComprobanteNC';
 import SelectorProductoBuscador from '../components/facturacion/SelectorProductoBuscador';
 import FiltroFechasBarra from '../components/facturacion/FiltroFechasBarra';
 import PaginacionLista from '../components/facturacion/PaginacionLista';
 import { descargarNotaPedidoPdf, imprimirNotaPedido } from '../utils/notaPedidoHtml';
+import { descargarComprobantePdf } from '../utils/comprobanteA4Html';
+import { descargarGrePdf } from '../utils/greA4Html';
+import { descargarArchivoSunat, registrarAuditoriaDescarga } from '../utils/sunatDownload';
 import { esProductoVariosCatalogo, obtenerInfoUnidad } from '../utils/unidades';
 import { calcularRangoPresetLima, extraerFechaLimaYmd, coincideConRangoFechaLima } from '../utils/fechasLima';
 import { exportarTablaExcel, fechaHoraLocalTexto } from '../utils/excelExport';
@@ -85,6 +89,8 @@ export default function Facturacion({ usuario }) {
   const [filtroFechaNotas, setFiltroFechaNotas] = useState(() => calcularRangoPresetLima('TODO'));
   const [paginaNotas, setPaginaNotas] = useState(1);
   const [porPaginaNotas, setPorPaginaNotas] = useState(15);
+  const [modalZipAbierto, setModalZipAbierto] = useState(false);
+  const [descargandoFilaKey, setDescargandoFilaKey] = useState(null);
 
   // Estados Modo Emergencia / Pánico y Desbloqueo Secreto
   const [modoEmergencia, setModoEmergencia] = useState(() => {
@@ -93,12 +99,14 @@ export default function Facturacion({ usuario }) {
 
   // Permisos y secciones
   const esAdminCentral = usuario?.rol === 'Admin Central';
-  const puedeEditarFacturacion = esAdminCentral || usuario?.permisos?.facturacion?.puede_editar === true;
   const esSoloCliente = !esAdminCentral && Boolean(usuario?.facturacion_solo_cliente);
+  const puedeEditarFacturacion = !esSoloCliente && (esAdminCentral || usuario?.permisos?.facturacion?.puede_editar === true);
   const puedeVerFacturas = esAdminCentral || usuario?.puede_ver_facturas !== false;
   const puedeVerBoletas = esAdminCentral || usuario?.puede_ver_boletas !== false;
   const puedeVerNotasCredito = esAdminCentral || usuario?.puede_ver_notas_credito !== false;
   const puedeVerGuias = esAdminCentral || usuario?.puede_ver_guias !== false;
+  const puedeVerNotasPedido = !modoEmergencia && (esAdminCentral || usuario?.puede_ver_notas_pedido !== false);
+  const puedeVerEstadoSunat = esAdminCentral || usuario?.puede_ver_estado_sunat !== false;
   const seccionAsignada = usuario?.seccion_facturacion || 'AMBAS';
   const tieneAccesoPedidos = !esSoloCliente && (esAdminCentral || seccionAsignada === 'AMBAS' || seccionAsignada === 'PEDIDOS');
   const tieneAccesoManual = !esSoloCliente && (esAdminCentral || seccionAsignada === 'AMBAS' || seccionAsignada === 'MANUAL');
@@ -112,13 +120,14 @@ export default function Facturacion({ usuario }) {
     if (tieneAccesoManual) return 'manual';
     if (mostrarTabHistorial) return 'historial';
     if (mostrarTabGuias) return 'gre';
-    return 'notas';
+    if (puedeVerNotasPedido) return 'notas';
+    return 'historial';
   });
 
   const esTabPermitida = (tab) =>
     (tab === 'pedidos' && tieneAccesoPedidos) ||
     (tab === 'manual' && tieneAccesoManual) ||
-    (tab === 'notas' && !modoEmergencia) ||
+    (tab === 'notas' && puedeVerNotasPedido) ||
     (tab === 'historial' && mostrarTabHistorial) ||
     (tab === 'gre' && mostrarTabGuias) ||
     (tab === 'boletas_auto' && mostrarTabBoletasAuto);
@@ -133,7 +142,7 @@ export default function Facturacion({ usuario }) {
           ? 'historial'
           : mostrarTabGuias
             ? 'gre'
-            : !modoEmergencia
+            : puedeVerNotasPedido
               ? 'notas'
               : tabActivaRaw;
 
@@ -326,6 +335,7 @@ export default function Facturacion({ usuario }) {
   }, []);
 
   const verificarEstadoSunat = useCallback(async (mostrarToast = false) => {
+    if (!puedeVerEstadoSunat) return;
     setVerificandoSunat(true);
     try {
       const res = await api.get('/facturacion/estado-sunat');
@@ -346,14 +356,16 @@ export default function Facturacion({ usuario }) {
     } finally {
       setVerificandoSunat(false);
     }
-  }, []);
+  }, [puedeVerEstadoSunat]);
 
   const cargarDatos = useCallback(async () => {
     setCargando(true);
     try {
       const [resComp, resNotas, resPed, resConf, resCli, resProd, resUbic, resGreCat, resGres, resSunat] = await Promise.all([
         api.get('/facturacion'),
-        api.get('/facturacion/notas-pedido').catch(() => ({ data: { notas: [] } })),
+        puedeVerNotasPedido
+          ? api.get('/facturacion/notas-pedido').catch(() => ({ data: { notas: [] } }))
+          : Promise.resolve({ data: { notas: [] } }),
         api.get('/pedidos/calendario').catch(() => ({ data: { eventos: [] } })),
         api.get('/facturacion/configuracion').catch(() => ({ data: {} })),
         api.get('/clientes').catch(() => ({ data: { datos: [] } })),
@@ -361,7 +373,9 @@ export default function Facturacion({ usuario }) {
         api.get('/ubicaciones').catch(() => ({ data: { datos: [] } })),
         api.get('/facturacion/gre/catalogos').catch(() => ({ data: {} })),
         api.get('/facturacion/gre').catch(() => ({ data: { guias: [] } })),
-        api.get('/facturacion/estado-sunat').catch(() => ({ data: null }))
+        puedeVerEstadoSunat
+          ? api.get('/facturacion/estado-sunat').catch(() => ({ data: null }))
+          : Promise.resolve({ data: null })
       ]);
 
       if (resSunat?.data) setEstadoSunat(resSunat.data);
@@ -420,7 +434,51 @@ export default function Facturacion({ usuario }) {
     } finally {
       setCargando(false);
     }
-  }, [usuario?.id_ubicacion, seleccionarPedido]);
+  }, [usuario?.id_ubicacion, seleccionarPedido, puedeVerNotasPedido, puedeVerEstadoSunat]);
+
+  const handleDescargarPdfComprobanteFila = async (comp) => {
+    const key = `comp-pdf-${comp.id_comprobante}`;
+    setDescargandoFilaKey(key);
+    try {
+      const res = await api.get(`/facturacion/${comp.id_comprobante}/detalle`);
+      const archivo = await descargarComprobantePdf(
+        res.data.comprobante || comp,
+        res.data.emisor || configSunat || {},
+        res.data.items || []
+      );
+      registrarAuditoriaDescarga({
+        accion: 'DESCARGAR_PDF_COMPROBANTE',
+        id_registro: comp.id_comprobante
+      });
+      toast.success(`PDF descargado: ${archivo}`);
+    } catch (err) {
+      toast.error(err.response?.data?.mensaje || err.message || 'No se pudo descargar el PDF.');
+    } finally {
+      setDescargandoFilaKey(null);
+    }
+  };
+
+  const handleDescargarPdfGreFila = async (g) => {
+    const key = `gre-pdf-${g.id_gre}`;
+    setDescargandoFilaKey(key);
+    try {
+      let guiaCompleta = g;
+      if (!Array.isArray(g.bienes_json)) {
+        const res = await api.get(`/facturacion/gre/${g.id_gre}/detalle`);
+        if (res.data?.guia) guiaCompleta = res.data.guia;
+      }
+      const archivo = await descargarGrePdf(guiaCompleta, configSunat || {});
+      registrarAuditoriaDescarga({
+        accion: 'DESCARGAR_PDF_GRE',
+        id_registro: g.id_gre
+      });
+      toast.success(`PDF descargado: ${archivo}`);
+    } catch (err) {
+      toast.error(err.response?.data?.mensaje || err.message || 'No se pudo descargar el PDF de la GRE.');
+    } finally {
+      setDescargandoFilaKey(null);
+    }
+  };
 
   useEffect(() => {
     let alive = true;
@@ -454,18 +512,7 @@ export default function Facturacion({ usuario }) {
   useEffect(() => {
     const onKeyDown = (e) => {
       if (e.key === 'Escape') {
-        setModalPdf(null);
-        setGuiaPreview(null);
-        setBorradorPreview(null);
-        setModalEmitir(false);
-        setModalManual(false);
-        setModalNotaPedido(false);
-        setModalVerNota(null);
-        setModalConfig(false);
-        setModalConfirmarEmergencia(false);
-        setModalDesbloqueoSecreto(false);
-        setComprobanteAnularNc(null);
-        setGreAEliminar(null);
+        return;
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -2078,24 +2125,26 @@ export default function Facturacion({ usuario }) {
               <h1
                 onClick={registrarClicSecreto}
                 className="text-2xl font-bold text-blue-950 cursor-pointer select-none"
-                title="Facturación y Notas de Pedido"
+                title={puedeVerNotasPedido ? 'Facturación y Notas de Pedido' : 'Facturación y Comprobantes'}
               >
-                Facturación y Notas de Pedido
+                {puedeVerNotasPedido ? 'Facturación y Notas de Pedido' : 'Facturación y Comprobantes'}
               </h1>
-              {configSunat?.modo_integracion === 'APISPERU' ? (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-300 shadow-2xs">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-                  <span>APIsPERU Oficial (SUNAT Real) Activa</span>
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-50 text-amber-800 border border-amber-300 shadow-2xs">
-                  <CheckCircle2 size={13} className="text-amber-600" />
-                  <span>Modo Prueba Sandbox Activo</span>
-                </span>
+              {puedeVerEstadoSunat && (
+                configSunat?.modo_integracion === 'APISPERU' ? (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-300 shadow-2xs">
+                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                    <span>APIsPERU Oficial (SUNAT Real) Activa</span>
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-50 text-amber-800 border border-amber-300 shadow-2xs">
+                    <CheckCircle2 size={13} className="text-amber-600" />
+                    <span>Modo Prueba Sandbox Activo</span>
+                  </span>
+                )
               )}
             </div>
             <p className="text-sm text-slate-500 mt-0.5">
-              Empresa Emisora: <strong className="text-slate-700">{configSunat?.razon_social || 'PROCESOS CARNICOS S.A.C.'}</strong> (RUC: <span className="font-mono font-bold">{configSunat?.ruc_emisor || '20608725394'}</span>) · SUNAT UBL 2.1
+              Empresa Emisora: <strong className="text-slate-700">{configSunat?.razon_social || 'PROCESOS CARNICOS S.A.C.'}</strong> (RUC: <span className="font-mono font-bold">{configSunat?.ruc_emisor || '20608725394'}</span>){puedeVerEstadoSunat ? ' · SUNAT UBL 2.1' : ''}
             </p>
           </div>
         </div>
@@ -2166,7 +2215,7 @@ export default function Facturacion({ usuario }) {
       </div>
 
       {/* TARJETAS DE RESUMEN */}
-      <div className={`grid grid-cols-1 sm:grid-cols-2 ${modoEmergencia ? 'lg:grid-cols-3' : 'lg:grid-cols-4'} gap-4`}>
+      <div className={`grid grid-cols-1 sm:grid-cols-2 ${!puedeVerNotasPedido ? 'lg:grid-cols-3' : 'lg:grid-cols-4'} gap-4`}>
         <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
           <div className="flex items-center justify-between">
             <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">Facturas (F001)</span>
@@ -2185,7 +2234,7 @@ export default function Facturacion({ usuario }) {
           <span className="text-xs text-slate-500 font-medium">Personas Naturales y Mostrador</span>
         </div>
 
-        {!modoEmergencia && (
+        {puedeVerNotasPedido && (
           <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">Notas de Pedido</span>
@@ -2204,11 +2253,14 @@ export default function Facturacion({ usuario }) {
           <div className="text-2xl font-black text-blue-950 mt-2">
             S/ {totalMonto.toLocaleString('es-PE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
           </div>
-          <span className="text-xs text-emerald-600 font-bold">Aceptado SUNAT</span>
+          <span className="text-xs text-emerald-600 font-bold">
+            {puedeVerEstadoSunat ? 'Aceptado SUNAT' : 'Comprobantes emitidos'}
+          </span>
         </div>
       </div>
 
       {/* MONITOR EN VIVO DE DISPONIBILIDAD DE SUNAT */}
+      {puedeVerEstadoSunat && (
       <div
         className={`rounded-2xl border p-3.5 px-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs ${
           estadoSunat?.estado === 'CAIDO'
@@ -2253,6 +2305,7 @@ export default function Facturacion({ usuario }) {
           <span>{verificandoSunat ? 'Revisando...' : 'Revisar SUNAT ahora'}</span>
         </button>
       </div>
+      )}
 
       {/* AVISO DE FACTURAS A CRÉDITO CON PLAZO DE PAGO VENCIDO */}
       {comprobantesVencidos.length > 0 && (
@@ -2339,7 +2392,7 @@ export default function Facturacion({ usuario }) {
           </button>
         )}
 
-        {!modoEmergencia && (
+        {puedeVerNotasPedido && (
           <button
             type="button"
             onClick={() => setTabActiva('notas')}
@@ -2957,8 +3010,8 @@ export default function Facturacion({ usuario }) {
         </div>
       )}
 
-      {/* PESTAÑA 3: NOTAS DE PEDIDO (Req 13, 16 - Solo si no está en Modo Emergencia) */}
-      {tabActiva === 'notas' && !modoEmergencia && (
+      {/* PESTAÑA 3: NOTAS DE PEDIDO (Req 13, 16 - Solo si no está en Modo Emergencia y tiene permiso) */}
+      {tabActiva === 'notas' && puedeVerNotasPedido && (
         <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
           <div className="p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-slate-50/50">
             <div>
@@ -3092,6 +3145,15 @@ export default function Facturacion({ usuario }) {
                   <span>Nueva GRE (Sin Factura)</span>
                 </button>
               )}
+              <button
+                type="button"
+                onClick={() => setModalZipAbierto(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-xs cursor-pointer"
+                title="Descargar PDF, XML y CDR de todo el mes en un archivo ZIP"
+              >
+                <Archive size={14} />
+                <span>Descargar mes (.zip)</span>
+              </button>
               <BotonExportarExcel
                 onClick={exportarGreExcel}
                 label="Exportar Excel (Guías)"
@@ -3186,34 +3248,80 @@ export default function Facturacion({ usuario }) {
                         </span>
                       </td>
                       <td className="p-4 text-center">
-                        <div className="inline-flex items-center gap-1.5 flex-wrap justify-center">
+                        <div className="inline-flex items-center gap-1 flex-wrap justify-center">
                           <button
                             type="button"
-                            onClick={() => setGuiaPreview(g)}
-                            className="px-2.5 py-1.5 bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 rounded-xl text-xs font-bold cursor-pointer inline-flex items-center gap-1"
+                            onClick={() => {
+                              setGuiaPreview(g);
+                              registrarAuditoriaDescarga({ accion: 'VER_GRE', id_registro: g.id_gre });
+                            }}
+                            className="px-2 py-1 bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 rounded-lg text-[11px] font-bold cursor-pointer inline-flex items-center gap-1"
+                            title="Ver vista previa de la Guía de Remisión"
                           >
-                            <Eye size={13} />
+                            <Eye size={12} />
                             <span>Ver</span>
                           </button>
-                          {(g.modo_emision === 'APISPERU' || g.modo_emision === 'NUBEFACT_REAL') && g.estado_sunat === 'PENDIENTE_ENVIO' && (
+                          <button
+                            type="button"
+                            disabled={descargandoFilaKey === `gre-pdf-${g.id_gre}`}
+                            onClick={() => handleDescargarPdfGreFila(g)}
+                            className="px-2 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-lg text-[11px] font-bold cursor-pointer inline-flex items-center gap-1 disabled:opacity-50"
+                            title="Descargar PDF de la Guía de Remisión"
+                          >
+                            {descargandoFilaKey === `gre-pdf-${g.id_gre}` ? <Loader2 size={11} className="animate-spin" /> : <FileDown size={11} />}
+                            <span>PDF</span>
+                          </button>
+                          {(g.enlace_xml || g.xml_firmado) && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                descargarArchivoSunat(
+                                  g.enlace_xml || `/api/facturacion/gre/${g.id_gre}/xml`,
+                                  `${g.serie}-${String(g.correlativo).padStart(8, '0')}.xml`
+                                ).catch(() => toast.error('No se pudo descargar el XML de la GRE.'))
+                              }
+                              className="px-2 py-1 bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-lg text-[11px] font-bold cursor-pointer inline-flex items-center gap-1"
+                              title="Descargar XML de la GRE"
+                            >
+                              <Download size={11} />
+                              <span>XML</span>
+                            </button>
+                          )}
+                          {(g.enlace_cdr || g.cdr_xml || g.cdr_zip_base64) && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                descargarArchivoSunat(
+                                  g.enlace_cdr || `/api/facturacion/gre/${g.id_gre}/cdr`,
+                                  `R-${g.serie}-${String(g.correlativo).padStart(8, '0')}.xml`
+                                ).catch(() => toast.error('No se pudo descargar el CDR de la GRE.'))
+                              }
+                              className="px-2 py-1 bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 rounded-lg text-[11px] font-bold cursor-pointer inline-flex items-center gap-1"
+                              title="Descargar constancia CDR de la GRE"
+                            >
+                              <Download size={11} />
+                              <span>CDR</span>
+                            </button>
+                          )}
+                          {puedeEditarFacturacion && puedeVerEstadoSunat && (g.modo_emision === 'APISPERU' || g.modo_emision === 'NUBEFACT_REAL') && g.estado_sunat === 'PENDIENTE_ENVIO' && (
                             <button
                               type="button"
                               onClick={() => handleConsultarGreSunat(g)}
                               disabled={procesandoGreId === g.id_gre}
-                              className="px-2.5 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-xl text-xs font-bold cursor-pointer inline-flex items-center gap-1"
+                              className="px-2 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-lg text-[11px] font-bold cursor-pointer inline-flex items-center gap-1"
                             >
-                              <RefreshCw size={12} className={procesandoGreId === g.id_gre ? 'animate-spin' : ''} />
+                              <RefreshCw size={11} className={procesandoGreId === g.id_gre ? 'animate-spin' : ''} />
                               <span>Consultar</span>
                             </button>
                           )}
-                          {(g.modo_emision === 'APISPERU' || g.modo_emision === 'NUBEFACT_REAL') && g.estado_sunat === 'OBSERVADO' && (
+                          {puedeEditarFacturacion && puedeVerEstadoSunat && (g.modo_emision === 'APISPERU' || g.modo_emision === 'NUBEFACT_REAL') && g.estado_sunat === 'OBSERVADO' && (
                             <button
                               type="button"
                               onClick={() => handleReenviarGreSunat(g)}
                               disabled={procesandoGreId === g.id_gre}
-                              className="px-2.5 py-1.5 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded-xl text-xs font-bold cursor-pointer inline-flex items-center gap-1"
+                              className="px-2 py-1 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded-lg text-[11px] font-bold cursor-pointer inline-flex items-center gap-1"
                             >
-                              <RefreshCw size={12} className={procesandoGreId === g.id_gre ? 'animate-spin' : ''} />
+                              <RefreshCw size={11} className={procesandoGreId === g.id_gre ? 'animate-spin' : ''} />
                               <span>Reenviar</span>
                             </button>
                           )}
@@ -3221,10 +3329,10 @@ export default function Facturacion({ usuario }) {
                             <button
                               type="button"
                               onClick={() => setGreAEliminar(g)}
-                              className="px-2.5 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold cursor-pointer inline-flex items-center gap-1"
+                              className="px-2 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg text-[11px] font-bold cursor-pointer inline-flex items-center gap-1"
                               title="Eliminar Guía de Remisión"
                             >
-                              <Trash2 size={12} />
+                              <Trash2 size={11} />
                               <span>Eliminar</span>
                             </button>
                           )}
@@ -3366,6 +3474,15 @@ export default function Facturacion({ usuario }) {
                     className="w-full bg-white border border-slate-200 rounded-xl pl-9 pr-3 py-2 text-xs font-medium focus:ring-2 focus:ring-indigo-500 focus:outline-hidden"
                   />
                 </div>
+                <button
+                  type="button"
+                  onClick={() => setModalZipAbierto(true)}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold shadow-xs cursor-pointer"
+                  title="Descargar PDF, XML y CDR de todo el mes en un archivo ZIP"
+                >
+                  <Archive size={14} />
+                  <span>Descargar mes (.zip)</span>
+                </button>
                 <BotonExportarExcel
                   onClick={exportarComprobantesExcel}
                   label="Exportar Excel"
@@ -3552,42 +3669,90 @@ export default function Facturacion({ usuario }) {
                                   <span>Aceptado</span>
                                 </span>
                               )}
-                              <span
-                                title={comp.mensaje_cdr || infoModo.etiqueta}
-                                className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold border ${infoModo.clase}`}
-                              >
-                                {infoModo.etiqueta}
-                              </span>
-                              {comp.mensaje_cdr && (
-                                <span
-                                  title={comp.mensaje_cdr}
-                                  className="text-[10px] text-slate-500 max-w-[210px] truncate"
-                                >
-                                  {comp.mensaje_cdr}
-                                </span>
+                              {puedeVerEstadoSunat && (
+                                <>
+                                  <span
+                                    title={comp.mensaje_cdr || infoModo.etiqueta}
+                                    className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold border ${infoModo.clase}`}
+                                  >
+                                    {infoModo.etiqueta}
+                                  </span>
+                                  {comp.mensaje_cdr && (
+                                    <span
+                                      title={comp.mensaje_cdr}
+                                      className="text-[10px] text-slate-500 max-w-[210px] truncate"
+                                    >
+                                      {comp.mensaje_cdr}
+                                    </span>
+                                  )}
+                                </>
                               )}
                             </div>
                           );
                         })()}
                       </td>
                       <td className="p-4 text-center">
-                        <div className="flex flex-wrap items-center justify-center gap-1.5">
+                        <div className="flex flex-wrap items-center justify-center gap-1">
                           <button
                             type="button"
                             disabled={cargandoPdf}
                             onClick={() => {
                               setCargandoPdf(true);
                               api.get(`/facturacion/${comp.id_comprobante}/detalle`)
-                                .then(res => setModalPdf({ comprobante: res.data.comprobante, emisor: res.data.emisor, items: res.data.items }))
+                                .then((res) => {
+                                  setModalPdf({ comprobante: res.data.comprobante, emisor: res.data.emisor, items: res.data.items });
+                                  registrarAuditoriaDescarga({ accion: 'VER_COMPROBANTE', id_registro: comp.id_comprobante });
+                                })
                                 .catch(() => toast.error('No se pudo cargar el detalle.'))
                                 .finally(() => setCargandoPdf(false));
                             }}
-                            className="px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-lg text-xs font-bold transition-all cursor-pointer inline-flex items-center gap-1 disabled:opacity-50"
+                            className="px-2 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-lg text-[11px] font-bold transition-all cursor-pointer inline-flex items-center gap-1 disabled:opacity-50"
+                            title="Ver vista previa A4"
                           >
                             <Eye size={12} />
-                            <span>PDF/A4</span>
+                            <span>Ver</span>
                           </button>
-                          {configSunat?.modo_integracion === 'APISPERU'
+                          <button
+                            type="button"
+                            disabled={descargandoFilaKey === `comp-pdf-${comp.id_comprobante}`}
+                            onClick={() => handleDescargarPdfComprobanteFila(comp)}
+                            className="px-2 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-lg text-[11px] font-bold transition-all cursor-pointer inline-flex items-center gap-1 disabled:opacity-50"
+                            title="Descargar PDF directamente"
+                          >
+                            {descargandoFilaKey === `comp-pdf-${comp.id_comprobante}` ? <Loader2 size={11} className="animate-spin" /> : <FileDown size={11} />}
+                            <span>PDF</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              descargarArchivoSunat(
+                                comp.enlace_xml || `/api/facturacion/${comp.id_comprobante}/xml`,
+                                `${comp.serie}-${String(comp.correlativo || 0).padStart(8, '0')}.xml`
+                              ).catch(() => toast.error('No se pudo descargar el XML.'))
+                            }
+                            className="px-2 py-1 bg-slate-50 hover:bg-slate-100 text-slate-700 border border-slate-300 rounded-lg text-[11px] font-bold transition-all cursor-pointer inline-flex items-center gap-1"
+                            title="Descargar XML directamente"
+                          >
+                            <Download size={11} />
+                            <span>XML</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              descargarArchivoSunat(
+                                comp.enlace_cdr || `/api/facturacion/${comp.id_comprobante}/cdr`,
+                                `R-${comp.serie}-${String(comp.correlativo || 0).padStart(8, '0')}.xml`
+                              ).catch(() => toast.error('No se pudo descargar el CDR.'))
+                            }
+                            className="px-2 py-1 bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 rounded-lg text-[11px] font-bold transition-all cursor-pointer inline-flex items-center gap-1"
+                            title="Descargar Constancia CDR directamente"
+                          >
+                            <Download size={11} />
+                            <span>CDR</span>
+                          </button>
+                          {puedeVerEstadoSunat
+                            && !esSoloCliente
+                            && configSunat?.modo_integracion === 'APISPERU'
                             && (comp.tipo_comprobante === '01' || comp.tipo_comprobante === '03')
                             && (comp.estado_sunat === 'OBSERVADO' || comp.estado_sunat === 'PENDIENTE_ENVIO') && (
                               <button
@@ -3595,10 +3760,10 @@ export default function Facturacion({ usuario }) {
                                 disabled={consultandoEstadoId === comp.id_comprobante}
                                 onClick={() => handleConsultarEstadoComprobante(comp)}
                                 title="Consultar estado y CDR directo en SUNAT (/invoice/status)"
-                                className="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 rounded-lg text-xs font-bold transition-all cursor-pointer inline-flex items-center gap-1 disabled:opacity-50"
+                                className="px-2 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 rounded-lg text-[11px] font-bold transition-all cursor-pointer inline-flex items-center gap-1 disabled:opacity-50"
                               >
-                                <RefreshCw size={12} className={consultandoEstadoId === comp.id_comprobante ? 'animate-spin' : ''} />
-                                <span>CDR</span>
+                                <RefreshCw size={11} className={consultandoEstadoId === comp.id_comprobante ? 'animate-spin' : ''} />
+                                <span>Revisar CDR</span>
                               </button>
                             )}
                           {puedeEditarFacturacion
@@ -3608,9 +3773,9 @@ export default function Facturacion({ usuario }) {
                                 type="button"
                                 onClick={() => setComprobanteAnularNc(comp)}
                                 title="Eliminar / Anular definitivamente emitiendo Nota de Crédito SUNAT"
-                                className="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg text-xs font-bold transition-all cursor-pointer inline-flex items-center gap-1"
+                                className="px-2 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg text-[11px] font-bold transition-all cursor-pointer inline-flex items-center gap-1"
                               >
-                                <FileMinus2 size={12} />
+                                <FileMinus2 size={11} />
                                 <span>Anular (NC)</span>
                               </button>
                             )}
@@ -3642,7 +3807,6 @@ export default function Facturacion({ usuario }) {
       {modalEmitir && pedidoSeleccionado && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 overflow-y-auto"
-          onClick={() => !procesando && setModalEmitir(false)}
         >
           <div
             className="bg-white rounded-2xl max-w-2xl w-full shadow-2xl border border-slate-100 overflow-hidden my-6"
@@ -3745,12 +3909,12 @@ export default function Facturacion({ usuario }) {
                       <div className="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-slate-100">
                         <div className="font-bold text-slate-800 break-words leading-snug">{it.descripcion}</div>
                         <span className="text-[11px] font-bold text-indigo-600 shrink-0">
-                          Cant: {Number(it.cantidad || 0)} {it.simbolo_unidad || it.unidad_medida || 'UND'} ({it.codigo_unidad_sunat || 'NIU'})
+                          Cant: {Number(it.cantidad || 0)} {it.simbolo_unidad || it.unidad_medida || 'UND'} ({it.codigo_unidad_sunat || 'NIU'}) · descuenta stock
                         </span>
                       </div>
                       <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center">
                         <div className="sm:col-span-4">
-                          <label className="block text-[10px] text-slate-500 mb-0.5">Peso (kg):</label>
+                          <label className="block text-[10px] text-slate-500 mb-0.5">Peso (kg) (en factura):</label>
                           <input
                             type="number"
                             step="any"
@@ -4137,7 +4301,6 @@ export default function Facturacion({ usuario }) {
       {modalManual && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 overflow-y-auto"
-          onClick={() => !procesando && setModalManual(false)}
         >
           <div
             className="bg-white rounded-2xl max-w-3xl w-full shadow-2xl border border-slate-100 overflow-hidden my-6"
@@ -4560,7 +4723,9 @@ export default function Facturacion({ usuario }) {
                     {/* Fila 2: Cantidad | Peso | Precio | Total (+ Quitar) */}
                     <div className="grid grid-cols-2 sm:grid-cols-12 gap-2.5 items-end pt-1 border-t border-slate-100">
                       <div className="sm:col-span-3">
-                        <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Cantidad ({infoUnidadManual.simbolo}):</label>
+                        <label className="block text-[10px] font-bold text-slate-500 mb-0.5">
+                          Cantidad ({infoUnidadManual.simbolo}) · stock:
+                        </label>
                         <input
                           type="number"
                           min={infoUnidadManual.esEntero ? '1' : '0'}
@@ -4571,7 +4736,9 @@ export default function Facturacion({ usuario }) {
                         />
                       </div>
                       <div className="sm:col-span-3">
-                        <label className="block text-[10px] font-bold text-slate-500 mb-0.5">Peso (kg):</label>
+                        <label className="block text-[10px] font-bold text-slate-500 mb-0.5">
+                          Peso (kg) · en factura:
+                        </label>
                         <input
                           type="number"
                           step="any"
@@ -4733,7 +4900,6 @@ export default function Facturacion({ usuario }) {
       {modalNotaPedido && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 overflow-y-auto"
-          onClick={() => !guardandoNota && setModalNotaPedido(false)}
         >
           <div
             className="bg-white rounded-2xl max-w-2xl w-full shadow-2xl border border-slate-100 overflow-hidden my-6"
@@ -4939,7 +5105,6 @@ export default function Facturacion({ usuario }) {
       {modalVerNota && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 overflow-y-auto"
-          onClick={() => setModalVerNota(null)}
         >
           <div
             className="bg-white rounded-2xl max-w-2xl w-full shadow-2xl border border-slate-200 overflow-hidden flex flex-col my-6"
@@ -5061,7 +5226,6 @@ export default function Facturacion({ usuario }) {
       {modalConfig && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4 overflow-y-auto"
-          onClick={() => !guardandoConfig && !probandoConexion && setModalConfig(false)}
         >
           <div
             className="bg-white rounded-2xl max-w-2xl w-full shadow-2xl border border-slate-100 overflow-hidden my-6"
@@ -5168,13 +5332,13 @@ export default function Facturacion({ usuario }) {
                   </div>
                   <div>
                     <label className="block font-bold text-slate-700 mb-1">
-                      Token Consultas RUC Anexos (apis.net.pe v2 - Opcional)
+                      Token Establecimientos Anexos RUC (apiperu.dev / apis.net.pe v2 - Opcional)
                     </label>
                     <input
                       type="password"
                       value={formConfig.apisnet_token || ''}
                       onChange={(e) => setFormConfig({ ...formConfig, apisnet_token: e.target.value })}
-                      placeholder="Opcional: permite obtener automáticamente todos los establecimientos anexos SUNAT de cada RUC"
+                      placeholder="Pega tu Bearer Token de apiperu.dev o apis.net.pe v2 para cargar todos los locales anexos SUNAT"
                       className="w-full p-2.5 bg-white border border-slate-300 rounded-xl font-mono text-xs"
                     />
                   </div>
@@ -5352,7 +5516,6 @@ export default function Facturacion({ usuario }) {
       {modalConfirmarEmergencia && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4"
-          onClick={() => setModalConfirmarEmergencia(false)}
         >
           <div
             className="bg-white rounded-2xl max-w-md w-full shadow-2xl border border-rose-100 overflow-hidden"
@@ -5420,7 +5583,6 @@ export default function Facturacion({ usuario }) {
       {modalDesbloqueoSecreto && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4"
-          onClick={() => setModalDesbloqueoSecreto(false)}
         >
           <div
             className="bg-white rounded-2xl max-w-sm w-full shadow-2xl border border-slate-200 overflow-hidden"
@@ -5490,7 +5652,22 @@ export default function Facturacion({ usuario }) {
         <GrePdfModal
           guia={guiaPreview}
           emisor={configSunat || {}}
+          ocultarEstadoTecnico={!puedeVerEstadoSunat}
           onClose={() => setGuiaPreview(null)}
+        />
+      )}
+
+      {modalZipAbierto && (
+        <ModalPaqueteMensualZip
+          abierto={modalZipAbierto}
+          comprobantes={comprobantes}
+          guiasRemision={guiasRemision}
+          configSunat={configSunat || {}}
+          puedeVerFacturas={puedeVerFacturas}
+          puedeVerBoletas={puedeVerBoletas}
+          puedeVerNotasCredito={puedeVerNotasCredito}
+          puedeVerGuias={puedeVerGuias}
+          onClose={() => setModalZipAbierto(false)}
         />
       )}
 
@@ -5553,7 +5730,6 @@ export default function Facturacion({ usuario }) {
 
       {greAEliminar && (
         <div
-          onClick={() => !eliminandoGre && setGreAEliminar(null)}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4"
         >
           <div
@@ -5625,7 +5801,6 @@ export default function Facturacion({ usuario }) {
       {advertenciaSunatModal && (
         <div
           className="fixed inset-0 z-[60] flex items-center justify-center bg-black/55 backdrop-blur-xs p-4"
-          onClick={() => setAdvertenciaSunatModal(null)}
         >
           <div
             className="bg-white rounded-2xl max-w-md w-full shadow-2xl border border-amber-200 overflow-hidden"

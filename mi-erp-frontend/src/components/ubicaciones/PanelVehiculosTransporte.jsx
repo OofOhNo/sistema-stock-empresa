@@ -225,7 +225,6 @@ export default function PanelVehiculosTransporte({ puedeEditar = false }) {
 
       {modalAbierto && puedeEditar && (
         <div
-          onClick={() => !guardando && setModalAbierto(false)}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4 overflow-y-auto"
         >
           <div

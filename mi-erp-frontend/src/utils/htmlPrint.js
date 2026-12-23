@@ -157,9 +157,9 @@ async function convertirSvgsAPng(doc) {
 
 /**
  * Renderiza un HTML A4 aislado en iframe oculto (sin reglas Tailwind oklch del ERP),
- * lo rasteriza a alta resolución y descarga directamente el archivo `.pdf`.
+ * lo rasteriza a alta resolución y devuelve el archivo PDF como `Blob`.
  */
-export async function descargarHtmlComoPdf(html, nombreBaseArchivo = 'documento') {
+export async function generarPdfBlobDesdeHtml(html) {
     const [{ default: html2canvas }, { jsPDF }] = await Promise.all([
         import('html2canvas'),
         import('jspdf')
@@ -248,12 +248,28 @@ export async function descargarHtmlComoPdf(html, nombreBaseArchivo = 'documento'
             pagina += 1;
         }
 
-        const nombreSeguro = String(nombreBaseArchivo || 'documento').replace(/\.pdf$/i, '').trim() || 'documento';
-        pdf.save(`${nombreSeguro}.pdf`);
-        return `${nombreSeguro}.pdf`;
+        return pdf.output('blob');
     } finally {
         if (ifr.parentNode) {
             ifr.parentNode.removeChild(ifr);
         }
     }
+}
+
+/**
+ * Renderiza un HTML A4 aislado en iframe oculto y descarga directamente el archivo `.pdf`.
+ */
+export async function descargarHtmlComoPdf(html, nombreBaseArchivo = 'documento') {
+    const blob = await generarPdfBlobDesdeHtml(html);
+    const nombreSeguro = String(nombreBaseArchivo || 'documento').replace(/\.pdf$/i, '').trim() || 'documento';
+    const filename = `${nombreSeguro}.pdf`;
+    const blobUrl = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = blobUrl;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
+    return filename;
 }

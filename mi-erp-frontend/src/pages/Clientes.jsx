@@ -667,7 +667,6 @@ export default function Clientes({ usuario }) {
       {/* MODAL CREAR / EDITAR CLIENTE */}
       {modalAbierto && puedeEditarClientes && (
         <div
-          onClick={() => !guardando && setModalAbierto(false)}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4 overflow-y-auto"
         >
           <div
@@ -891,7 +890,6 @@ export default function Clientes({ usuario }) {
       {/* MODAL CREAR / EDITAR CARPETA */}
       {modalCarpetaAbierto && puedeEditarClientes && (
         <div
-          onClick={() => !guardandoCarpeta && setModalCarpetaAbierto(false)}
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-xs p-4"
         >
           <div

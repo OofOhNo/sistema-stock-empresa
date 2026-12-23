@@ -10,14 +10,18 @@ export function construirHtmlBoletaTicket(item) {
   const numero = `${item.serie}-${String(item.correlativo).padStart(8, '0')}`;
   const qrSvg = generarSvgQrString(item.cadena_qr || numero, 95);
 
-  const filasHtml = items.map((it) => `
+  const filasHtml = items.map((it) => {
+    const pesoNum = Number(it.peso || 0);
+    const descPeso = pesoNum > 0 ? ` (${pesoNum.toFixed(2)} kg)` : '';
+    return `
     <tr>
-      <td>${escaparHtml(it.descripcion || 'Producto')}</td>
+      <td>${escaparHtml((it.descripcion || 'Producto') + descPeso)}</td>
       <td style="text-align:right;">${Number(it.cantidad || 1).toFixed(2)}</td>
       <td style="text-align:right;">${Number(it.precio_unitario || 0).toFixed(2)}</td>
       <td style="text-align:right;">${Number(it.subtotal || 0).toFixed(2)}</td>
     </tr>
-  `).join('');
+  `;
+  }).join('');
 
   const baseUrl = window.location.origin;
   const fechaTexto = new Date(item.fecha_emision || item.creado_en).toLocaleString('es-PE', {
@@ -60,7 +64,7 @@ export function construirHtmlBoletaTicket(item) {
         <div><b>Fecha:</b> ${escaparHtml(fechaTexto)}</div>
         <table>
           <thead>
-            <tr><th>Desc</th><th style="text-align:right;">Kg</th><th style="text-align:right;">P/U</th><th style="text-align:right;">Tot</th></tr>
+            <tr><th>Desc</th><th style="text-align:right;">Cant</th><th style="text-align:right;">P/U</th><th style="text-align:right;">Tot</th></tr>
           </thead>
           <tbody>${filasHtml}</tbody>
         </table>

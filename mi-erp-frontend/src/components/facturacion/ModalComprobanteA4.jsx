@@ -4,7 +4,7 @@ import { Download, FileDown, Printer, Receipt, Truck, X } from 'lucide-react';
 import { construirMatrizQr } from '../../utils/qrSunat';
 import { construirModeloComprobanteA4, descargarComprobantePdf, imprimirComprobanteA4 } from '../../utils/comprobanteA4Html';
 import { imprimirBoletaEnIframe } from '../../utils/boletaTicketHtml';
-import { descargarArchivoSunat } from '../../utils/sunatDownload';
+import { descargarArchivoSunat, registrarAuditoriaDescarga } from '../../utils/sunatDownload';
 
 function QrSunatSvg({ cadena = '', size = 96 }) {
   const matriz = useMemo(() => construirMatrizQr(cadena), [cadena]);
@@ -67,6 +67,12 @@ export default function ModalComprobanteA4({
     setDescargandoPdf(true);
     try {
       const archivo = await descargarComprobantePdf(comprobante, emisor, items, { esBorrador });
+      if (!esBorrador && comprobante?.id_comprobante) {
+        registrarAuditoriaDescarga({
+          accion: 'DESCARGAR_PDF_COMPROBANTE',
+          id_registro: comprobante.id_comprobante
+        });
+      }
       toast.success(`PDF descargado: ${archivo}`);
     } catch (err) {
       toast.error(err.message || 'No se pudo generar el PDF.');
@@ -100,7 +106,6 @@ export default function ModalComprobanteA4({
     <div
       id="modal-comprobante-a4-backdrop"
       className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 overflow-y-auto"
-      onClick={onClose}
     >
       <div
         id="modal-comprobante-a4-card"
@@ -273,7 +278,8 @@ export default function ModalComprobanteA4({
                   <th className="p-2 text-center border border-slate-800 w-20">Código</th>
                   <th className="p-2 border border-slate-800">Descripción</th>
                   <th className="p-2 text-center border border-slate-800 w-14">Und.</th>
-                  <th className="p-2 text-right border border-slate-800 w-20">Cant.</th>
+                  <th className="p-2 text-right border border-slate-800 w-16">Cant.</th>
+                  <th className="p-2 text-right border border-slate-800 w-20">Peso</th>
                   <th className="p-2 text-right border border-slate-800 w-24">P. Unit</th>
                   <th className="p-2 text-right border border-slate-800 w-24">Importe</th>
                 </tr>
@@ -286,6 +292,7 @@ export default function ModalComprobanteA4({
                     <td className="p-2 border-x border-slate-200">{it.descripcion}</td>
                     <td className="p-2 text-center border-x border-slate-200 uppercase">{it.unidad}</td>
                     <td className="p-2 text-right border-x border-slate-200 font-mono">{it.cantidadTexto.split(' ')[0]}</td>
+                    <td className="p-2 text-right border-x border-slate-200 font-mono text-slate-700">{it.pesoKg > 0 ? `${it.pesoKg.toFixed(2)} kg` : '-'}</td>
                     <td className="p-2 text-right border-x border-slate-200 font-mono">S/ {it.precioUnit.toFixed(2)}</td>
                     <td className="p-2 text-right border-x border-slate-200 font-mono font-bold">S/ {it.subtotal.toFixed(2)}</td>
                   </tr>
