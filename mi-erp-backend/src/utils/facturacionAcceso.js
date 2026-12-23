@@ -1,6 +1,6 @@
 /**
  * Política centralizada de acceso y filtrado por usuario en Facturación y Guías:
- * - Restringe por RUC y/o Razón Social cuando `facturacion_solo_cliente` está activo.
+ * - Restringe por uno o varios RUCs y/o Razones Sociales cuando `facturacion_solo_cliente` está activo.
  * - Controla la visibilidad de Facturas (01), Boletas (03), Notas de Crédito (07) y Guías (GRE).
  */
 
@@ -19,11 +19,62 @@ function normalizarRazonSocial(valor) {
         .toLowerCase();
 }
 
+function limpiarTextoRazonSocial(valor) {
+    return String(valor ?? '')
+        .trim()
+        .replace(/\s+/g, ' ')
+        .slice(0, 200);
+}
+
+/**
+ * Normaliza un arreglo JSON de filtros `{ ruc, razon_social }`, con fallback a los campos legacy únicos.
+ */
+function normalizarFiltrosClientes(listaRaw, rucLegacy = '', razonLegacy = '') {
+    let origen = [];
+    if (Array.isArray(listaRaw)) {
+        origen = listaRaw;
+    } else if (typeof listaRaw === 'string' && listaRaw.trim().startsWith('[')) {
+        try {
+            const parsed = JSON.parse(listaRaw);
+            if (Array.isArray(parsed)) origen = parsed;
+        } catch {
+            origen = [];
+        }
+    }
+
+    const resultados = [];
+    const vistos = new Set();
+
+    const agregar = (rucVal, razonVal) => {
+        const ruc = normalizarDocumento(rucVal);
+        const razon_social = limpiarTextoRazonSocial(razonVal);
+        if (!ruc && !razon_social) return;
+        const clave = `${ruc}|${razon_social.toLowerCase()}`;
+        if (vistos.has(clave)) return;
+        vistos.add(clave);
+        resultados.push({ ruc, razon_social });
+    };
+
+    for (const item of origen) {
+        if (!item || typeof item !== 'object') continue;
+        agregar(item.ruc ?? item.numero_documento, item.razon_social ?? item.nombre);
+    }
+
+    if (resultados.length === 0 && (rucLegacy || razonLegacy)) {
+        agregar(rucLegacy, razonLegacy);
+    }
+
+    return resultados;
+}
+
 function obtenerPoliticaFacturacionUsuario(usuario = {}) {
     if (esAdminCentral(usuario)) {
         return {
             esAdmin: true,
             soloCliente: false,
+            filtrosClientes: [],
+            filtrosRuc: [],
+            filtrosRazonSocial: [],
             filtroRuc: '',
             filtroRazonSocial: '',
             puedeVerFacturas: true,
@@ -35,8 +86,16 @@ function obtenerPoliticaFacturacionUsuario(usuario = {}) {
     }
 
     const soloCliente = Boolean(usuario.facturacion_solo_cliente);
-    const filtroRuc = normalizarDocumento(usuario.facturacion_filtro_ruc);
-    const filtroRazonSocial = normalizarRazonSocial(usuario.facturacion_filtro_razon_social);
+    const filtrosClientes = normalizarFiltrosClientes(
+        usuario.facturacion_filtros_clientes,
+        usuario.facturacion_filtro_ruc,
+        usuario.facturacion_filtro_razon_social
+    );
+    const filtrosRuc = Array.from(new Set(filtrosClientes.map((f) => f.ruc).filter(Boolean)));
+    const filtrosRazonSocial = Array.from(
+        new Set(filtrosClientes.map((f) => normalizarRazonSocial(f.razon_social)).filter(Boolean))
+    );
+
     const puedeVerFacturas = usuario.puede_ver_facturas !== false;
     const puedeVerBoletas = usuario.puede_ver_boletas !== false;
     const puedeVerNotasCredito = usuario.puede_ver_notas_credito !== false;
@@ -56,8 +115,11 @@ function obtenerPoliticaFacturacionUsuario(usuario = {}) {
     return {
         esAdmin: false,
         soloCliente,
-        filtroRuc,
-        filtroRazonSocial,
+        filtrosClientes,
+        filtrosRuc,
+        filtrosRazonSocial,
+        filtroRuc: filtrosRuc[0] || '',
+        filtroRazonSocial: filtrosRazonSocial[0] || '',
         puedeVerFacturas,
         puedeVerBoletas,
         puedeVerNotasCredito,
@@ -68,7 +130,7 @@ function obtenerPoliticaFacturacionUsuario(usuario = {}) {
 
 /**
  * Añade condiciones SQL a `conds` (mutando `params`) para filtrar comprobantes según
- * los permisos documentales, sede y restricción por cliente (RUC / Razón Social).
+ * los permisos documentales, sede y restricción por una o varias empresas (RUC / Razón Social).
  */
 function agregarFiltrosComprobanteSQL(
     usuario,
@@ -94,21 +156,21 @@ function agregarFiltrosComprobanteSQL(
 
     if (pol.soloCliente) {
         const matchCliente = [];
-        if (pol.filtroRuc) {
-            params.push(pol.filtroRuc);
+        if (pol.filtrosRuc.length > 0) {
+            params.push(pol.filtrosRuc);
             const idx = params.length;
             matchCliente.push(
-                `REGEXP_REPLACE(COALESCE(${aliasComp}.cliente_numero_doc, ${aliasCliComp}.numero_documento, ${aliasCliPed}.numero_documento, ''), '[^0-9]', '', 'g') = $${idx}`
+                `REGEXP_REPLACE(COALESCE(${aliasComp}.cliente_numero_doc, ${aliasCliComp}.numero_documento, ${aliasCliPed}.numero_documento, ''), '[^0-9]', '', 'g') = ANY($${idx}::text[])`
             );
         }
-        if (pol.filtroRazonSocial) {
-            params.push(pol.filtroRazonSocial);
+        if (pol.filtrosRazonSocial.length > 0) {
+            params.push(pol.filtrosRazonSocial);
             const idx = params.length;
             matchCliente.push(
-                `LOWER(REGEXP_REPLACE(TRIM(COALESCE(${aliasComp}.cliente_nombre, ${aliasCliComp}.razon_social_o_nombre, ${aliasCliPed}.razon_social_o_nombre, '')), '\\s+', ' ', 'g')) = $${idx}`
+                `LOWER(REGEXP_REPLACE(TRIM(COALESCE(${aliasComp}.cliente_nombre, ${aliasCliComp}.razon_social_o_nombre, ${aliasCliPed}.razon_social_o_nombre, '')), '\\s+', ' ', 'g')) = ANY($${idx}::text[])`
             );
             matchCliente.push(
-                `LOWER(REGEXP_REPLACE(TRIM(COALESCE(${aliasCliComp}.nombre_comercial, ${aliasCliPed}.nombre_comercial, '')), '\\s+', ' ', 'g')) = $${idx}`
+                `LOWER(REGEXP_REPLACE(TRIM(COALESCE(${aliasCliComp}.nombre_comercial, ${aliasCliPed}.nombre_comercial, '')), '\\s+', ' ', 'g')) = ANY($${idx}::text[])`
             );
         }
         // Fail-closed: si no hay RUC ni razón social configurados, no exponer ningún comprobante ajeno
@@ -135,16 +197,16 @@ function agregarFiltrosGreSQL(usuario, { aliasGre = 'g', params, conds }) {
 
     if (pol.soloCliente) {
         const matchCliente = [];
-        if (pol.filtroRuc) {
-            params.push(pol.filtroRuc);
+        if (pol.filtrosRuc.length > 0) {
+            params.push(pol.filtrosRuc);
             matchCliente.push(
-                `REGEXP_REPLACE(COALESCE(${aliasGre}.destinatario_num_doc, ''), '[^0-9]', '', 'g') = $${params.length}`
+                `REGEXP_REPLACE(COALESCE(${aliasGre}.destinatario_num_doc, ''), '[^0-9]', '', 'g') = ANY($${params.length}::text[])`
             );
         }
-        if (pol.filtroRazonSocial) {
-            params.push(pol.filtroRazonSocial);
+        if (pol.filtrosRazonSocial.length > 0) {
+            params.push(pol.filtrosRazonSocial);
             matchCliente.push(
-                `LOWER(REGEXP_REPLACE(TRIM(COALESCE(${aliasGre}.destinatario_razon_social, '')), '\\s+', ' ', 'g')) = $${params.length}`
+                `LOWER(REGEXP_REPLACE(TRIM(COALESCE(${aliasGre}.destinatario_razon_social, '')), '\\s+', ' ', 'g')) = ANY($${params.length}::text[])`
             );
         }
         conds.push(matchCliente.length > 0 ? `(${matchCliente.join(' OR ')})` : '1 = 0');
@@ -159,20 +221,20 @@ function agregarFiltrosNotaPedidoSQL(usuario, { aliasNp = 'np', aliasCli = 'cl',
 
     if (pol.soloCliente) {
         const matchCliente = [];
-        if (pol.filtroRuc) {
-            params.push(pol.filtroRuc);
+        if (pol.filtrosRuc.length > 0) {
+            params.push(pol.filtrosRuc);
             matchCliente.push(
-                `REGEXP_REPLACE(COALESCE(${aliasNp}.cliente_documento, ${aliasCli}.numero_documento, ''), '[^0-9]', '', 'g') = $${params.length}`
+                `REGEXP_REPLACE(COALESCE(${aliasNp}.cliente_documento, ${aliasCli}.numero_documento, ''), '[^0-9]', '', 'g') = ANY($${params.length}::text[])`
             );
         }
-        if (pol.filtroRazonSocial) {
-            params.push(pol.filtroRazonSocial);
+        if (pol.filtrosRazonSocial.length > 0) {
+            params.push(pol.filtrosRazonSocial);
             const idx = params.length;
             matchCliente.push(
-                `LOWER(REGEXP_REPLACE(TRIM(COALESCE(${aliasNp}.cliente_nombre, ${aliasCli}.razon_social_o_nombre, '')), '\\s+', ' ', 'g')) = $${idx}`
+                `LOWER(REGEXP_REPLACE(TRIM(COALESCE(${aliasNp}.cliente_nombre, ${aliasCli}.razon_social_o_nombre, '')), '\\s+', ' ', 'g')) = ANY($${idx}::text[])`
             );
             matchCliente.push(
-                `LOWER(REGEXP_REPLACE(TRIM(COALESCE(${aliasCli}.nombre_comercial, '')), '\\s+', ' ', 'g')) = $${idx}`
+                `LOWER(REGEXP_REPLACE(TRIM(COALESCE(${aliasCli}.nombre_comercial, '')), '\\s+', ' ', 'g')) = ANY($${idx}::text[])`
             );
         }
         conds.push(matchCliente.length > 0 ? `(${matchCliente.join(' OR ')})` : '1 = 0');
@@ -192,11 +254,10 @@ function coincideClienteEnMemoria(pol, { doc, razon, comercial }) {
     const docNorm = normalizarDocumento(doc);
     const razonNorm = normalizarRazonSocial(razon);
     const comNorm = normalizarRazonSocial(comercial);
-    const coincideRuc = Boolean(pol.filtroRuc && docNorm && docNorm === pol.filtroRuc);
+    const coincideRuc = Boolean(docNorm && pol.filtrosRuc.includes(docNorm));
     const coincideRazon = Boolean(
-        pol.filtroRazonSocial &&
-        ((razonNorm && razonNorm === pol.filtroRazonSocial) ||
-         (comNorm && comNorm === pol.filtroRazonSocial))
+        (razonNorm && pol.filtrosRazonSocial.includes(razonNorm)) ||
+        (comNorm && pol.filtrosRazonSocial.includes(comNorm))
     );
     return coincideRuc || coincideRazon;
 }
@@ -262,6 +323,8 @@ module.exports = {
     esAdminCentral,
     normalizarDocumento,
     normalizarRazonSocial,
+    limpiarTextoRazonSocial,
+    normalizarFiltrosClientes,
     obtenerPoliticaFacturacionUsuario,
     agregarFiltrosComprobanteSQL,
     agregarFiltrosGreSQL,

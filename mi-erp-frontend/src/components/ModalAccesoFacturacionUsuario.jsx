@@ -1,10 +1,30 @@
 import { useEffect, useState } from 'react';
 import {
   X, ShieldCheck, Building2, FileText, Receipt, FileMinus2, Truck,
-  Sparkles, Loader2, AlertTriangle, Check
+  Sparkles, Loader2, AlertTriangle, Check, Plus, Trash2
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../api';
+
+function inicializarFiltrosUsuario(usuario) {
+  const listaRaw = Array.isArray(usuario?.facturacion_filtros_clientes)
+    ? usuario.facturacion_filtros_clientes
+    : [];
+  const limpios = listaRaw
+    .map((f) => ({
+      ruc: String(f?.ruc || '').replace(/[^0-9]/g, '').trim(),
+      razon_social: String(f?.razon_social || '').trim().replace(/\s+/g, ' ')
+    }))
+    .filter((f) => f.ruc || f.razon_social);
+  if (limpios.length > 0) return limpios;
+
+  const rucLegacy = String(usuario?.facturacion_filtro_ruc || '').replace(/[^0-9]/g, '').trim();
+  const razonLegacy = String(usuario?.facturacion_filtro_razon_social || '').trim().replace(/\s+/g, ' ');
+  if (rucLegacy || razonLegacy) {
+    return [{ ruc: rucLegacy, razon_social: razonLegacy }];
+  }
+  return [];
+}
 
 export default function ModalAccesoFacturacionUsuario({
   usuario,
@@ -20,8 +40,9 @@ export default function ModalAccesoFacturacionUsuario({
 
   const [seccionFacturacion, setSeccionFacturacion] = useState(() => usuario?.seccion_facturacion || 'AMBAS');
   const [soloCliente, setSoloCliente] = useState(() => Boolean(usuario?.facturacion_solo_cliente));
-  const [filtroRuc, setFiltroRuc] = useState(() => usuario?.facturacion_filtro_ruc || '');
-  const [filtroRazon, setFiltroRazon] = useState(() => usuario?.facturacion_filtro_razon_social || '');
+  const [filtrosClientes, setFiltrosClientes] = useState(() => inicializarFiltrosUsuario(usuario));
+  const [nuevoRuc, setNuevoRuc] = useState('');
+  const [nuevaRazon, setNuevaRazon] = useState('');
   const [puedeVerFacturas, setPuedeVerFacturas] = useState(() => usuario?.puede_ver_facturas !== false);
   const [puedeVerBoletas, setPuedeVerBoletas] = useState(() => usuario?.puede_ver_boletas !== false);
   const [puedeVerNotasCredito, setPuedeVerNotasCredito] = useState(() => usuario?.puede_ver_notas_credito !== false);
@@ -53,15 +74,37 @@ export default function ModalAccesoFacturacionUsuario({
 
   const esCuentaAdmin = usuario.nombre_rol === 'Admin Central' || usuario.rol === 'Admin Central';
 
-  const aplicarClienteSeleccionado = (idCliente) => {
-    const cli = clientes.find((c) => String(c.id_cliente) === String(idCliente));
-    if (!cli) return;
-    setFiltroRuc(cli.numero_documento || '');
-    setFiltroRazon(cli.razon_social_o_nombre || cli.nombre_comercial || '');
+  const agregarEmpresaFiltro = (rucRaw, razonRaw) => {
+    const ruc = String(rucRaw || '').replace(/[^0-9]/g, '').trim();
+    const razon_social = String(razonRaw || '').trim().replace(/\s+/g, ' ');
+    if (!ruc && !razon_social) {
+      toast.error('Ingresa al menos un RUC o una Razón Social.');
+      return false;
+    }
+    const clave = `${ruc}|${razon_social.toLowerCase()}`;
+    if (filtrosClientes.some((f) => `${f.ruc}|${f.razon_social.toLowerCase()}` === clave)) {
+      toast('Esa empresa ya está en la lista.', { icon: 'ℹ️' });
+      return false;
+    }
+    setFiltrosClientes((prev) => [...prev, { ruc, razon_social }]);
     if (!soloCliente) setSoloCliente(true);
     if (seccionFacturacion === 'AMBAS' || seccionFacturacion === 'PEDIDOS' || seccionFacturacion === 'MANUAL') {
       setSeccionFacturacion('CONSULTA');
     }
+    return true;
+  };
+
+  const aplicarClienteSeleccionado = (idCliente) => {
+    const cli = clientes.find((c) => String(c.id_cliente) === String(idCliente));
+    if (!cli) return;
+    agregarEmpresaFiltro(
+      cli.numero_documento || '',
+      cli.razon_social_o_nombre || cli.nombre_comercial || ''
+    );
+  };
+
+  const quitarEmpresaFiltro = (idx) => {
+    setFiltrosClientes((prev) => prev.filter((_, i) => i !== idx));
   };
 
   const handleToggleSoloCliente = (activo) => {
@@ -73,8 +116,18 @@ export default function ModalAccesoFacturacionUsuario({
 
   const handleGuardar = async (e) => {
     e.preventDefault();
-    if (soloCliente && !filtroRuc.trim() && !filtroRazon.trim()) {
-      toast('Aviso: dejaste RUC y Razón Social vacíos; este usuario no verá ningún documento hasta que completes al menos uno.', {
+    let listaFinal = [...filtrosClientes];
+    if (soloCliente && (nuevoRuc.trim() || nuevaRazon.trim())) {
+      const rucExtra = nuevoRuc.replace(/[^0-9]/g, '').trim();
+      const razonExtra = nuevaRazon.trim().replace(/\s+/g, ' ');
+      const claveExtra = `${rucExtra}|${razonExtra.toLowerCase()}`;
+      if ((rucExtra || razonExtra) && !listaFinal.some((f) => `${f.ruc}|${f.razon_social.toLowerCase()}` === claveExtra)) {
+        listaFinal.push({ ruc: rucExtra, razon_social: razonExtra });
+      }
+    }
+
+    if (soloCliente && listaFinal.length === 0) {
+      toast('Aviso: no agregaste ningún RUC ni Razón Social; este usuario no verá ningún documento hasta que agregues al menos una empresa.', {
         icon: '⚠️'
       });
     }
@@ -84,8 +137,9 @@ export default function ModalAccesoFacturacionUsuario({
       const payload = {
         seccion_facturacion: seccionFacturacion,
         facturacion_solo_cliente: esCuentaAdmin ? false : soloCliente,
-        facturacion_filtro_ruc: filtroRuc.trim() || null,
-        facturacion_filtro_razon_social: filtroRazon.trim() || null,
+        facturacion_filtros_clientes: esCuentaAdmin ? [] : listaFinal,
+        facturacion_filtro_ruc: esCuentaAdmin ? null : (listaFinal[0]?.ruc || null),
+        facturacion_filtro_razon_social: esCuentaAdmin ? null : (listaFinal[0]?.razon_social || null),
         puede_ver_facturas: esCuentaAdmin ? true : puedeVerFacturas,
         puede_ver_boletas: esCuentaAdmin ? true : puedeVerBoletas,
         puede_ver_notas_credito: esCuentaAdmin ? true : puedeVerNotasCredito,
@@ -249,18 +303,18 @@ export default function ModalAccesoFacturacionUsuario({
               <div className="space-y-3 pt-2 border-t border-indigo-200/70">
                 <div>
                   <label className="block font-bold text-indigo-950 mb-1">
-                    Autocompletar desde cliente registrado (opcional)
+                    Agregar empresa desde cliente registrado
                   </label>
                   <select
                     disabled={cargandoClientes || guardando}
-                    defaultValue=""
+                    value=""
                     onChange={(e) => {
                       if (e.target.value) aplicarClienteSeleccionado(e.target.value);
                     }}
                     className="w-full px-3 py-2 bg-white border border-indigo-200 rounded-xl font-medium text-slate-800"
                   >
                     <option value="">
-                      {cargandoClientes ? 'Cargando clientes...' : '-- Elegir un cliente para llenar RUC y Razón Social --'}
+                      {cargandoClientes ? 'Cargando clientes...' : '-- Seleccionar cliente para agregar a la lista --'}
                     </option>
                     {clientes.map((c) => (
                       <option key={c.id_cliente} value={c.id_cliente}>
@@ -270,41 +324,91 @@ export default function ModalAccesoFacturacionUsuario({
                   </select>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
+                  <div className="sm:col-span-4">
                     <label className="block font-bold text-slate-700 mb-1">
-                      RUC / Documento del cliente
+                      RUC / Documento
                     </label>
                     <input
                       type="text"
-                      value={filtroRuc}
-                      onChange={(e) => setFiltroRuc(e.target.value)}
+                      value={nuevoRuc}
+                      onChange={(e) => setNuevoRuc(e.target.value)}
                       placeholder="Ej: 20607411311"
                       className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl font-mono font-bold focus:ring-2 focus:ring-indigo-500 outline-none"
                     />
                   </div>
-                  <div>
+                  <div className="sm:col-span-6">
                     <label className="block font-bold text-slate-700 mb-1">
-                      Razón Social / Nombre de empresa
+                      Razón Social / Empresa
                     </label>
                     <input
                       type="text"
-                      value={filtroRazon}
-                      onChange={(e) => setFiltroRazon(e.target.value)}
+                      value={nuevaRazon}
+                      onChange={(e) => setNuevaRazon(e.target.value)}
                       placeholder="Ej: GILMA DISTRIBUCIONES S.A.C."
                       className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl font-semibold focus:ring-2 focus:ring-indigo-500 outline-none"
                     />
                   </div>
+                  <div className="sm:col-span-2">
+                    <button
+                      type="button"
+                      disabled={guardando}
+                      onClick={() => {
+                        if (agregarEmpresaFiltro(nuevoRuc, nuevaRazon)) {
+                          setNuevoRuc('');
+                          setNuevaRazon('');
+                        }
+                      }}
+                      className="w-full px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold flex items-center justify-center gap-1 cursor-pointer"
+                    >
+                      <Plus size={14} />
+                      <span>Agregar</span>
+                    </button>
+                  </div>
                 </div>
 
-                {!filtroRuc.trim() && !filtroRazon.trim() && (
-                  <div className="p-2.5 bg-amber-50 border border-amber-300 rounded-xl text-amber-900 flex items-start gap-2">
-                    <AlertTriangle size={14} className="text-amber-600 shrink-0 mt-0.5" />
-                    <span>
-                      Ingresa al menos un <strong>RUC</strong> o <strong>Razón Social</strong>. Mientras ambos estén vacíos, por seguridad este usuario no verá ningún comprobante ni guía.
+                {/* Lista de empresas autorizadas */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-indigo-950">
+                      Empresas / Razones Sociales autorizadas ({filtrosClientes.length})
                     </span>
                   </div>
-                )}
+                  {filtrosClientes.length === 0 ? (
+                    <div className="p-2.5 bg-amber-50 border border-amber-300 rounded-xl text-amber-900 flex items-start gap-2">
+                      <AlertTriangle size={14} className="text-amber-600 shrink-0 mt-0.5" />
+                      <span>
+                        Agrega al menos un <strong>RUC</strong> o <strong>Razón Social</strong>. Mientras la lista esté vacía, por seguridad este usuario no verá ningún comprobante ni guía.
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="space-y-1.5 max-h-40 overflow-y-auto pr-0.5">
+                      {filtrosClientes.map((emp, idx) => (
+                        <div
+                          key={`${emp.ruc}-${emp.razon_social}-${idx}`}
+                          className="flex items-center justify-between gap-2 bg-white px-3 py-2 rounded-xl border border-indigo-200"
+                        >
+                          <div className="min-w-0">
+                            <span className="font-bold text-slate-900 block truncate">
+                              {emp.razon_social || 'Por RUC'}
+                            </span>
+                            <span className="text-[11px] font-mono text-slate-500">
+                              {emp.ruc ? `RUC: ${emp.ruc}` : 'Sin RUC (solo coincidencia por razón social)'}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => quitarEmpresaFiltro(idx)}
+                            title="Quitar empresa"
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer shrink-0"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
             )}
           </div>

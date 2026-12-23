@@ -4,7 +4,7 @@ import {
   LayoutDashboard, Package, ShoppingCart, FileText, Calendar, CalendarDays,
   LogOut, Users, MapPin, Building2, Search, Menu,
   ShieldCheck, X, Loader2, ArrowRight, Bug, MessageSquare,
-  KeyRound, ChevronDown, Eye, EyeOff, CheckCircle2, AlertCircle, Tag, Sparkles
+  KeyRound, ChevronDown, Eye, EyeOff, CheckCircle2, AlertCircle, Tag, Sparkles, Lock
 } from 'lucide-react';
 import api from '../api';
 import ImpresoraSegundoPlano from './facturacion/ImpresoraSegundoPlano';
@@ -53,6 +53,7 @@ export default function Layout({ usuario, cerrarSesion, vistaActual, setVistaAct
 
   const esProduccion = usuario?.area === 'PRODUCCION';
   const esAdminCentral = usuario?.rol === 'Admin Central' || usuario?.nombre_rol === 'Admin Central';
+  const esSoloCliente = !esAdminCentral && Boolean(usuario?.facturacion_solo_cliente);
 
   const tienePermisoVer = (modulo) => {
     if (esAdminCentral) return true;
@@ -311,7 +312,15 @@ export default function Layout({ usuario, cerrarSesion, vistaActual, setVistaAct
     }
   ];
 
-  const menu = todosLosModulos.filter(m => m.visible);
+  // Para clientes restringidos, mostrar las demás secciones bloqueadas con candado (sin poder abrirlas);
+  // para personal interno mantener ocultas las secciones sin permiso.
+  const menu = esSoloCliente
+    ? todosLosModulos
+        .filter((m) => (m.id === 'crea_tu_sistema' ? m.visible : true))
+        .map((m) => ({ ...m, bloqueado: !m.visible }))
+    : todosLosModulos
+        .filter((m) => m.visible)
+        .map((m) => ({ ...m, bloqueado: false }));
 
   const inicialesUsuario = (usuario?.nombre || 'U')
     .split(' ')
@@ -320,10 +329,13 @@ export default function Layout({ usuario, cerrarSesion, vistaActual, setVistaAct
     .map(p => p[0].toUpperCase())
     .join('');
 
+  const moduloEncontrado = todosLosModulos.find(m => m.id === vistaActual);
   const tituloActivo =
     vistaActual === 'mensajes'
       ? 'Mensajes Internos'
-      : (todosLosModulos.find(m => m.id === vistaActual)?.nombre || 'Inicio');
+      : moduloEncontrado && esSoloCliente && !moduloEncontrado.visible
+        ? `Vista previa: ${moduloEncontrado.nombre}`
+        : (moduloEncontrado?.nombre || 'Inicio');
 
   const coincidenNuevas =
     formPassword.confirmar.length > 0 && formPassword.nueva === formPassword.confirmar;
@@ -412,29 +424,37 @@ export default function Layout({ usuario, cerrarSesion, vistaActual, setVistaAct
           {menu.map((item) => (
             <button
               key={item.id}
+              type="button"
+              title={item.bloqueado ? `Ver vista previa de ${item.nombre}` : undefined}
               onClick={() => {
                 setVistaActual(item.id);
                 setMenuMovilAbierto(false);
               }}
               className={`w-full flex items-center justify-between px-4 py-3 lg:py-2.5 rounded-xl transition-all cursor-pointer ${
                 vistaActual === item.id
-                  ? item.destacado
-                    ? 'bg-gradient-to-r from-[#0F2557] to-[#1D63ED] text-white shadow-lg shadow-[#1D63ED]/30 border border-[#00B4D8]/60'
-                    : 'bg-indigo-600 text-white shadow-lg shadow-indigo-600/20'
-                  : item.destacado
-                    ? 'bg-gradient-to-r from-[#0F2557] to-[#1D63ED]/35 text-sky-100 border border-[#00B4D8]/40 hover:from-[#1D63ED]/60 hover:to-[#00B4D8]/30'
-                    : 'hover:bg-slate-800 hover:text-white'
+                  ? item.bloqueado
+                    ? 'bg-[#0F2557] text-[#7EE8FA] border border-[#00B4D8]/50 shadow-lg'
+                    : item.destacado
+                      ? 'bg-gradient-to-r from-[#0F2557] to-[#1D63ED] text-white shadow-lg shadow-[#1D63ED]/30 border border-[#00B4D8]/60'
+                      : 'bg-indigo-600 text-white shadow-lg shadow-indigo-600/20'
+                  : item.bloqueado
+                    ? 'opacity-65 text-slate-400 hover:opacity-100 hover:bg-slate-800/80 hover:text-sky-200'
+                    : item.destacado
+                      ? 'bg-gradient-to-r from-[#0F2557] to-[#1D63ED]/35 text-sky-100 border border-[#00B4D8]/40 hover:from-[#1D63ED]/60 hover:to-[#00B4D8]/30'
+                      : 'hover:bg-slate-800 hover:text-white'
               }`}
             >
               <div className="flex items-center space-x-3 truncate">
                 {item.icono}
                 <span className="font-medium text-sm truncate">{item.nombre}</span>
               </div>
-              {item.badge > 0 && (
+              {item.bloqueado ? (
+                <Lock size={14} className="text-[#00B4D8]/80 shrink-0" aria-hidden="true" />
+              ) : item.badge > 0 ? (
                 <span className={`text-[11px] font-extrabold px-2 py-0.5 rounded-full shrink-0 ${item.badgeColor}`}>
                   {item.badge}
                 </span>
-              )}
+              ) : null}
             </button>
           ))}
         </nav>
@@ -468,7 +488,11 @@ export default function Layout({ usuario, cerrarSesion, vistaActual, setVistaAct
                 <Search size={16} className="absolute left-3.5 top-2.5 text-slate-400" />
                 <input
                   type="text"
-                  placeholder="Buscar pedidos o facturas (ej: 5 de noviembre, cliente: vikingos)..."
+                  placeholder={
+                    esSoloCliente
+                      ? 'Buscar tus facturas o documentos...'
+                      : 'Buscar pedidos o facturas (ej: 5 de noviembre, cliente: vikingos)...'
+                  }
                   value={terminoBusqueda}
                   onChange={(e) => handleInputBusqueda(e.target.value)}
                   onFocus={() => { if (resultadosBusqueda) setMostrarModalBusqueda(true); }}
@@ -501,7 +525,7 @@ export default function Layout({ usuario, cerrarSesion, vistaActual, setVistaAct
                     ? 'bg-indigo-50 border-indigo-300 text-indigo-700'
                     : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
                 }`}
-                aria-label="Buscar pedidos o facturas"
+                aria-label={esSoloCliente ? 'Buscar tus facturas o documentos' : 'Buscar pedidos o facturas'}
               >
                 <Search size={18} />
               </button>
@@ -734,7 +758,7 @@ export default function Layout({ usuario, cerrarSesion, vistaActual, setVistaAct
                 <input
                   type="text"
                   autoFocus
-                  placeholder="Buscar pedidos o facturas..."
+                  placeholder={esSoloCliente ? 'Buscar tus facturas o documentos...' : 'Buscar pedidos o facturas...'}
                   value={terminoBusqueda}
                   onChange={(e) => handleInputBusqueda(e.target.value)}
                   onFocus={() => { if (resultadosBusqueda) setMostrarModalBusqueda(true); }}

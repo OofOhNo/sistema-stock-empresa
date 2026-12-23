@@ -5,6 +5,7 @@ const Usuario = require('../models/usuarioModel');
 const pool = require('../config/db');
 const { registrarAuditoria } = require('../utils/auditoria');
 const { invalidarCacheSesionUsuario } = require('../middlewares/authMiddleware');
+const { normalizarFiltrosClientes } = require('../utils/facturacionAcceso');
 
 const JWT_EXPIRES_IN = process.env.JWT_EXPIRES_IN || '12h';
 
@@ -80,6 +81,13 @@ async function construirPayloadUsuario(usuario, loginAtMs = Date.now()) {
 
     const esAdminRol = usuario.nombre_rol === 'Admin Central';
     const facturacionSoloCliente = esAdminRol ? false : Boolean(usuario.facturacion_solo_cliente);
+    const facturacionFiltrosClientes = esAdminRol
+        ? []
+        : normalizarFiltrosClientes(
+            usuario.facturacion_filtros_clientes,
+            usuario.facturacion_filtro_ruc,
+            usuario.facturacion_filtro_razon_social
+        );
     const puedeVerFacturas = esAdminRol ? true : usuario.puede_ver_facturas !== false;
     const puedeVerBoletas = esAdminRol ? true : usuario.puede_ver_boletas !== false;
     const puedeVerNotasCredito = esAdminRol ? true : usuario.puede_ver_notas_credito !== false;
@@ -116,8 +124,9 @@ async function construirPayloadUsuario(usuario, loginAtMs = Date.now()) {
             area: area,
             seccion_facturacion: usuario.seccion_facturacion || 'AMBAS',
             facturacion_solo_cliente: facturacionSoloCliente,
-            facturacion_filtro_ruc: usuario.facturacion_filtro_ruc || '',
-            facturacion_filtro_razon_social: usuario.facturacion_filtro_razon_social || '',
+            facturacion_filtro_ruc: facturacionFiltrosClientes[0]?.ruc || usuario.facturacion_filtro_ruc || '',
+            facturacion_filtro_razon_social: facturacionFiltrosClientes[0]?.razon_social || usuario.facturacion_filtro_razon_social || '',
+            facturacion_filtros_clientes: facturacionFiltrosClientes,
             puede_ver_facturas: puedeVerFacturas,
             puede_ver_boletas: puedeVerBoletas,
             puede_ver_notas_credito: puedeVerNotasCredito,

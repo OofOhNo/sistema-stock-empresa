@@ -1910,6 +1910,13 @@ const facturaController = {
 
     obtenerGraficosFacturacion: async (req, res) => {
         try {
+            const polGraf = obtenerPoliticaFacturacionUsuario(req.usuario);
+            if (polGraf.soloCliente) {
+                return res.status(403).json({
+                    exito: false,
+                    mensaje: 'Los gráficos de facturación no están disponibles para usuarios cliente.'
+                });
+            }
             const anioActual = new Date().getFullYear();
             const filterParams = [];
             const filterConds = [

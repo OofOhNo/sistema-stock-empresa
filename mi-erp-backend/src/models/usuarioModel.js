@@ -1,5 +1,6 @@
 const pool = require('../config/db');
 const { normalizarPermisosCanonicamente } = require('../utils/modulosSistema');
+const { normalizarFiltrosClientes } = require('../utils/facturacionAcceso');
 
 const Usuario = {
     
@@ -23,6 +24,7 @@ const Usuario = {
                     COALESCE(u.facturacion_solo_cliente, false) AS facturacion_solo_cliente,
                     u.facturacion_filtro_ruc,
                     u.facturacion_filtro_razon_social,
+                    COALESCE(u.facturacion_filtros_clientes, '[]'::jsonb) AS facturacion_filtros_clientes,
                     COALESCE(u.puede_ver_facturas, true) AS puede_ver_facturas,
                     COALESCE(u.puede_ver_boletas, true) AS puede_ver_boletas,
                     COALESCE(u.puede_ver_notas_credito, true) AS puede_ver_notas_credito,
@@ -85,6 +87,7 @@ const Usuario = {
                 facturacion_solo_cliente,
                 facturacion_filtro_ruc,
                 facturacion_filtro_razon_social,
+                facturacion_filtros_clientes,
                 puede_ver_facturas,
                 puede_ver_boletas,
                 puede_ver_notas_credito,
@@ -92,14 +95,28 @@ const Usuario = {
                 puede_ver_crea_sistema
             } = opcionesFacturacion || {};
 
-            const actualizaRuc = facturacion_filtro_ruc !== undefined;
-            const rucValor = actualizaRuc
-                ? (String(facturacion_filtro_ruc || '').replace(/[^0-9]/g, '').trim() || null)
+            const actualizaFiltrosLista = facturacion_filtros_clientes !== undefined;
+            const filtrosNorm = actualizaFiltrosLista
+                ? normalizarFiltrosClientes(facturacion_filtros_clientes)
                 : null;
-            const actualizaRazon = facturacion_filtro_razon_social !== undefined;
-            const razonValor = actualizaRazon
-                ? (String(facturacion_filtro_razon_social || '').trim().replace(/\s+/g, ' ') || null)
-                : null;
+            const actualizaRuc = actualizaFiltrosLista || facturacion_filtro_ruc !== undefined;
+            const rucValor = actualizaFiltrosLista
+                ? (filtrosNorm[0]?.ruc || null)
+                : actualizaRuc
+                    ? (String(facturacion_filtro_ruc || '').replace(/[^0-9]/g, '').trim() || null)
+                    : null;
+            const actualizaRazon = actualizaFiltrosLista || facturacion_filtro_razon_social !== undefined;
+            const razonValor = actualizaFiltrosLista
+                ? (filtrosNorm[0]?.razon_social || null)
+                : actualizaRazon
+                    ? (String(facturacion_filtro_razon_social || '').trim().replace(/\s+/g, ' ') || null)
+                    : null;
+            const filtrosListaJson = actualizaFiltrosLista
+                ? JSON.stringify(filtrosNorm)
+                : (facturacion_filtro_ruc !== undefined || facturacion_filtro_razon_social !== undefined)
+                    ? JSON.stringify(normalizarFiltrosClientes([], rucValor, razonValor))
+                    : null;
+            const actualizaFiltrosJson = actualizaFiltrosLista || facturacion_filtro_ruc !== undefined || facturacion_filtro_razon_social !== undefined;
             const actualizaCreaSistema = puede_ver_crea_sistema !== undefined;
             const creaSistemaValor = actualizaCreaSistema
                 ? (puede_ver_crea_sistema === null ? null : Boolean(puede_ver_crea_sistema))
@@ -122,6 +139,7 @@ const Usuario = {
                     facturacion_solo_cliente = COALESCE($8::boolean, u.facturacion_solo_cliente),
                     facturacion_filtro_ruc = CASE WHEN $9::boolean THEN $10::varchar ELSE u.facturacion_filtro_ruc END,
                     facturacion_filtro_razon_social = CASE WHEN $11::boolean THEN $12::varchar ELSE u.facturacion_filtro_razon_social END,
+                    facturacion_filtros_clientes = CASE WHEN $19::boolean THEN $20::jsonb ELSE u.facturacion_filtros_clientes END,
                     puede_ver_facturas = COALESCE($13::boolean, u.puede_ver_facturas),
                     puede_ver_boletas = COALESCE($14::boolean, u.puede_ver_boletas),
                     puede_ver_notas_credito = COALESCE($15::boolean, u.puede_ver_notas_credito),
@@ -132,6 +150,7 @@ const Usuario = {
                           u.seccion_facturacion, u.telefono_whatsapp,
                           COALESCE(u.facturacion_solo_cliente, false) AS facturacion_solo_cliente,
                           u.facturacion_filtro_ruc, u.facturacion_filtro_razon_social,
+                          COALESCE(u.facturacion_filtros_clientes, '[]'::jsonb) AS facturacion_filtros_clientes,
                           COALESCE(u.puede_ver_facturas, true) AS puede_ver_facturas,
                           COALESCE(u.puede_ver_boletas, true) AS puede_ver_boletas,
                           COALESCE(u.puede_ver_notas_credito, true) AS puede_ver_notas_credito,
@@ -157,7 +176,9 @@ const Usuario = {
                 puede_ver_notas_credito === undefined ? null : Boolean(puede_ver_notas_credito),
                 puede_ver_guias === undefined ? null : Boolean(puede_ver_guias),
                 actualizaCreaSistema,
-                creaSistemaValor
+                creaSistemaValor,
+                actualizaFiltrosJson,
+                filtrosListaJson
             ]);
             return res.rows[0];
         } catch (error) {
@@ -468,6 +489,7 @@ const Usuario = {
         facturacion_solo_cliente = false,
         facturacion_filtro_ruc = null,
         facturacion_filtro_razon_social = null,
+        facturacion_filtros_clientes = [],
         puede_ver_facturas = true,
         puede_ver_boletas = true,
         puede_ver_notas_credito = true,
@@ -476,12 +498,13 @@ const Usuario = {
     }) => {
         try {
             const telLimpio = telefono_whatsapp ? String(telefono_whatsapp).trim() : null;
-            const rucLimpio = facturacion_filtro_ruc
-                ? (String(facturacion_filtro_ruc).replace(/[^0-9]/g, '').trim() || null)
-                : null;
-            const razonLimpia = facturacion_filtro_razon_social
-                ? (String(facturacion_filtro_razon_social).trim().replace(/\s+/g, ' ') || null)
-                : null;
+            const filtrosNorm = normalizarFiltrosClientes(
+                facturacion_filtros_clientes,
+                facturacion_filtro_ruc,
+                facturacion_filtro_razon_social
+            );
+            const rucLimpio = filtrosNorm[0]?.ruc || null;
+            const razonLimpia = filtrosNorm[0]?.razon_social || null;
             const creaSistemaFinal = puede_ver_crea_sistema === true
                 ? true
                 : puede_ver_crea_sistema === false ? false : null;
@@ -491,13 +514,15 @@ const Usuario = {
                     nombre_completo, email, password_hash, rol_id, id_ubicacion, 
                     area, puede_ver_celulares, seccion_facturacion, telefono_whatsapp,
                     facturacion_solo_cliente, facturacion_filtro_ruc, facturacion_filtro_razon_social,
+                    facturacion_filtros_clientes,
                     puede_ver_facturas, puede_ver_boletas, puede_ver_notas_credito, puede_ver_guias,
                     puede_ver_crea_sistema, activo
                 )
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, true)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13::jsonb, $14, $15, $16, $17, $18, true)
                 RETURNING id_usuario, nombre_completo, email, rol_id, id_ubicacion, area, puede_ver_celulares,
                           seccion_facturacion, telefono_whatsapp, facturacion_solo_cliente, facturacion_filtro_ruc,
-                          facturacion_filtro_razon_social, puede_ver_facturas, puede_ver_boletas,
+                          facturacion_filtro_razon_social, COALESCE(facturacion_filtros_clientes, '[]'::jsonb) AS facturacion_filtros_clientes,
+                          puede_ver_facturas, puede_ver_boletas,
                           puede_ver_notas_credito, puede_ver_guias, puede_ver_crea_sistema, activo, creado_en;
             `;
             const res = await pool.query(query, [
@@ -515,6 +540,7 @@ const Usuario = {
                 Boolean(facturacion_solo_cliente),
                 rucLimpio,
                 razonLimpia,
+                JSON.stringify(filtrosNorm),
                 puede_ver_facturas !== false,
                 puede_ver_boletas !== false,
                 puede_ver_notas_credito !== false,

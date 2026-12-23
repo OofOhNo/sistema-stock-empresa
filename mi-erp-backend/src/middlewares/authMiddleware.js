@@ -36,6 +36,7 @@ async function obtenerEstadoSesionUsuario(idUsuario) {
                COALESCE(u.facturacion_solo_cliente, false) AS facturacion_solo_cliente,
                u.facturacion_filtro_ruc,
                u.facturacion_filtro_razon_social,
+               COALESCE(u.facturacion_filtros_clientes, '[]'::jsonb) AS facturacion_filtros_clientes,
                COALESCE(u.puede_ver_facturas, true) AS puede_ver_facturas,
                COALESCE(u.puede_ver_boletas, true) AS puede_ver_boletas,
                COALESCE(u.puede_ver_notas_credito, true) AS puede_ver_notas_credito,
@@ -149,6 +150,9 @@ const verificarToken = async (req, res, next) => {
             : Boolean(estadoUsuario?.facturacion_solo_cliente),
         facturacion_filtro_ruc: estadoUsuario?.facturacion_filtro_ruc || '',
         facturacion_filtro_razon_social: estadoUsuario?.facturacion_filtro_razon_social || '',
+        facturacion_filtros_clientes: Array.isArray(estadoUsuario?.facturacion_filtros_clientes)
+            ? estadoUsuario.facturacion_filtros_clientes
+            : [],
         puede_ver_facturas: nombreRolActual === 'Admin Central' ? true : estadoUsuario?.puede_ver_facturas !== false,
         puede_ver_boletas: nombreRolActual === 'Admin Central' ? true : estadoUsuario?.puede_ver_boletas !== false,
         puede_ver_notas_credito: nombreRolActual === 'Admin Central' ? true : estadoUsuario?.puede_ver_notas_credito !== false,

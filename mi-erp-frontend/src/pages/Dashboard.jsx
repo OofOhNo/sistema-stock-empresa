@@ -4,7 +4,7 @@ import api from '../api';
 import {
   DollarSign, ShoppingCart, Package, ArrowUpRight, Clock,
   BarChart3, TrendingUp, CalendarDays, RefreshCw, ChevronRight,
-  BellRing, CheckCircle2, AlertTriangle
+  BellRing, CheckCircle2, AlertTriangle, Sparkles, ArrowRight
 } from 'lucide-react';
 
 function GraficoBarras({ titulo, subtitulo, datos, keyEtiqueta, keyTotal, colorPrimario = 'indigo' }) {
@@ -139,9 +139,13 @@ export default function Dashboard({ usuario, setVistaActual }) {
   const [cargandoGraficos, setCargandoGraficos] = useState(false);
 
   const esAdmin = usuario?.rol === 'Admin Central' || usuario?.nombre_rol === 'Admin Central';
+  const esSoloCliente = !esAdmin && Boolean(usuario?.facturacion_solo_cliente);
   const puedeVerPedidos = esAdmin || Boolean(usuario?.permisos?.pedidos?.puede_ver || usuario?.permisos?.pedidos?.puede_editar);
   const puedeVerStock = esAdmin || Boolean(usuario?.permisos?.stock?.puede_ver || usuario?.permisos?.stock?.puede_editar);
   const puedeVerFacturacion = esAdmin || Boolean(usuario?.permisos?.facturacion?.puede_ver || usuario?.permisos?.facturacion?.puede_editar);
+  const puedeVerGraficos = puedeVerFacturacion && !esSoloCliente;
+  const puedeVerVentasConfirmadas = !esSoloCliente && (puedeVerFacturacion || puedeVerPedidos);
+  const puedeVerCreaSistema = esAdmin || Boolean(usuario?.permisos?.crea_tu_sistema?.puede_ver || usuario?.permisos?.crea_tu_sistema?.puede_editar);
   const puedeVerCalendarioPagos = esAdmin || Boolean(usuario?.permisos?.calendario_pagos?.puede_ver || usuario?.permisos?.calendario_pagos?.puede_editar);
   const puedeEditarCalendarioPagos = esAdmin || Boolean(usuario?.permisos?.calendario_pagos?.puede_editar);
 
@@ -240,18 +244,18 @@ export default function Dashboard({ usuario, setVistaActual }) {
     let alive = true;
     Promise.resolve().then(() => {
       if (!alive) return;
-      if (subTab === 'graficos' && !puedeVerFacturacion) {
+      if (subTab === 'graficos' && !puedeVerGraficos) {
         setSubTab('resumen');
         return;
       }
-      if (subTab === 'graficos' && puedeVerFacturacion) {
+      if (subTab === 'graficos' && puedeVerGraficos) {
         void cargarGraficos();
       }
     });
     return () => {
       alive = false;
     };
-  }, [subTab, puedeVerFacturacion, cargarGraficos]);
+  }, [subTab, puedeVerGraficos, cargarGraficos]);
 
   const marcarPagoPagado = async (idPago) => {
     try {
@@ -278,6 +282,59 @@ export default function Dashboard({ usuario, setVistaActual }) {
   return (
     <div className="space-y-6">
 
+      {/* Anuncio compacto E&E SOFTWARE — primero en pantalla para clientes / autorizados */}
+      {puedeVerCreaSistema && (
+        <div
+          onClick={() => setVistaActual?.('crea_tu_sistema')}
+          role="button"
+          tabIndex={0}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') setVistaActual?.('crea_tu_sistema');
+          }}
+          className="relative overflow-hidden rounded-2xl px-4 py-3 sm:px-5 sm:py-3.5 text-white shadow-md border border-[#00B4D8]/45 flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 cursor-pointer group transition-all hover:shadow-lg"
+          style={{
+            background: 'linear-gradient(135deg, #000000 0%, #0F2557 60%, #1D63ED 100%)'
+          }}
+        >
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="bg-black p-1 rounded-xl border border-[#00B4D8]/40 shrink-0">
+              <img
+                src="/brand/ee-software-oscuro.jpg"
+                alt="E&E SOFTWARE"
+                className="w-10 h-10 object-contain"
+              />
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.2em] text-[#7EE8FA]">
+                <Sparkles size={11} className="text-[#00B4D8] shrink-0" />
+                <span>E&amp;E SOFTWARE</span>
+              </div>
+              <p
+                className="text-sm sm:text-base font-bold text-white leading-tight truncate"
+                style={{ fontFamily: "Georgia, 'Playfair Display', 'Times New Roman', serif" }}
+              >
+                ¿Quieres crear tu propio sistema como este?
+              </p>
+              <p className="text-[11px] text-slate-200 truncate">
+                Software ERP y facturación a medida para tu empresa.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setVistaActual?.('crea_tu_sistema');
+            }}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#00B4D8] group-hover:bg-white text-slate-950 text-xs font-extrabold shrink-0 transition-colors cursor-pointer"
+          >
+            <span>Ver más</span>
+            <ArrowRight size={13} />
+          </button>
+        </div>
+      )}
+
       {/* Bienvenida con selector de pestañas disponibles solo desde Inicio */}
       <div className="bg-white p-6 sm:p-8 rounded-2xl border border-slate-200 shadow-sm flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-gradient-to-r from-indigo-50/50 to-white">
         <div>
@@ -297,7 +354,7 @@ export default function Dashboard({ usuario, setVistaActual }) {
           </p>
         </div>
 
-        {puedeVerFacturacion && (
+        {puedeVerGraficos && (
           <div className="flex bg-slate-100 p-1 rounded-xl shrink-0">
             <button
               type="button"
@@ -500,7 +557,7 @@ export default function Dashboard({ usuario, setVistaActual }) {
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
 
             {/* Tarjeta 1: Ventas */}
-            {puedeVerFacturacion || puedeVerPedidos ? (
+            {puedeVerVentasConfirmadas ? (
               <div
                 onClick={() => {
                   if (puedeVerFacturacion && setVistaActual) setVistaActual('facturacion');
@@ -584,7 +641,7 @@ export default function Dashboard({ usuario, setVistaActual }) {
       )}
 
       {/* SUB-PESTAÑA 2: 4 GRÁFICOS DE FACTURACIÓN */}
-      {subTab === 'graficos' && puedeVerFacturacion && (
+      {subTab === 'graficos' && puedeVerGraficos && (
         <div className="space-y-6">
           {cargandoGraficos || !datosGraficos ? (
             <div className="bg-white p-12 rounded-2xl border border-slate-200 text-center text-slate-500 font-medium">

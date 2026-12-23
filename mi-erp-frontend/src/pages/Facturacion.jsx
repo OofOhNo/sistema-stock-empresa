@@ -2287,15 +2287,25 @@ export default function Facturacion({ usuario }) {
       )}
 
       {/* AVISO DE VISTA RESTRINGIDA PARA USUARIO CLIENTE */}
-      {esSoloCliente && (
-        <div className="bg-indigo-50 border border-indigo-200 rounded-2xl p-3.5 flex items-center gap-3 text-xs text-indigo-950 shadow-xs">
-          <ShieldCheck size={18} className="text-indigo-600 shrink-0" />
-          <span>
-            <strong>Vista exclusiva de cliente:</strong> estás viendo únicamente los comprobantes y documentos correspondientes a{' '}
-            <strong>{usuario?.facturacion_filtro_razon_social || usuario?.facturacion_filtro_ruc || 'tu empresa (sin RUC/Razón Social configurados aún)'}</strong>.
-          </span>
-        </div>
-      )}
+      {esSoloCliente && (() => {
+        const filtros = Array.isArray(usuario?.facturacion_filtros_clientes) && usuario.facturacion_filtros_clientes.length > 0
+          ? usuario.facturacion_filtros_clientes
+          : (usuario?.facturacion_filtro_razon_social || usuario?.facturacion_filtro_ruc)
+            ? [{ razon_social: usuario.facturacion_filtro_razon_social, ruc: usuario.facturacion_filtro_ruc }]
+            : [];
+        const resumen = filtros.length > 0
+          ? filtros.map((f) => [f.razon_social, f.ruc].filter(Boolean).join(' · ')).join(', ')
+          : 'tu empresa (sin RUC/Razón Social configurados aún)';
+        return (
+          <div className="bg-indigo-50 border border-indigo-200 rounded-2xl p-3.5 flex items-center gap-3 text-xs text-indigo-950 shadow-xs">
+            <ShieldCheck size={18} className="text-indigo-600 shrink-0" />
+            <span>
+              <strong>Vista exclusiva de cliente:</strong> estás viendo únicamente los comprobantes y documentos correspondientes a{' '}
+              <strong>{resumen}</strong>.
+            </span>
+          </div>
+        );
+      })()}
 
       {/* SELECTOR DE PESTAÑAS (SECCIONES FACTURACIÓN SEGÚN ASIGNACIÓN - Req 18 & 13) */}
       <div className="flex flex-wrap items-center gap-2 bg-white p-2 rounded-2xl border border-slate-200 shadow-xs">

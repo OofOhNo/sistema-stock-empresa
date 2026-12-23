@@ -50,17 +50,32 @@ export default function PanelFacturacionClientes({
     return mapa;
   }, [roles, permisosLista]);
 
+  const obtenerListaEmpresasUsuario = (u) => {
+    const arr = Array.isArray(u?.facturacion_filtros_clientes) ? u.facturacion_filtros_clientes : [];
+    const validos = arr.filter((f) => f?.ruc || f?.razon_social);
+    if (validos.length > 0) return validos;
+    if (u?.facturacion_filtro_ruc || u?.facturacion_filtro_razon_social) {
+      return [{ ruc: u.facturacion_filtro_ruc || '', razon_social: u.facturacion_filtro_razon_social || '' }];
+    }
+    return [];
+  };
+
   const usuariosFiltrados = useMemo(() => {
     const q = busqueda.trim().toLowerCase();
     return usuarios.filter((u) => {
       if (soloClientesFiltro && !u.facturacion_solo_cliente) return false;
       if (!q) return true;
+      const empLista = obtenerListaEmpresasUsuario(u);
+      const matchEmp = empLista.some(
+        (e) =>
+          (e.ruc || '').toLowerCase().includes(q) ||
+          (e.razon_social || '').toLowerCase().includes(q)
+      );
       return (
         (u.nombre_completo || '').toLowerCase().includes(q) ||
         (u.email || '').toLowerCase().includes(q) ||
         (u.nombre_rol || '').toLowerCase().includes(q) ||
-        (u.facturacion_filtro_ruc || '').toLowerCase().includes(q) ||
-        (u.facturacion_filtro_razon_social || '').toLowerCase().includes(q)
+        matchEmp
       );
     });
   }, [usuarios, busqueda, soloClientesFiltro]);
@@ -273,12 +288,29 @@ export default function PanelFacturacionClientes({
                       {modoLabel}
                     </span>
 
-                    {u.facturacion_solo_cliente && !esAdmin ? (
-                      <span className="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-900 border border-indigo-200 text-[11px] font-bold">
-                        Solo: {u.facturacion_filtro_razon_social || 'Sin razón social'}
-                        {u.facturacion_filtro_ruc ? ` · RUC ${u.facturacion_filtro_ruc}` : ''}
-                      </span>
-                    ) : (
+                    {u.facturacion_solo_cliente && !esAdmin ? (() => {
+                      const empLista = obtenerListaEmpresasUsuario(u);
+                      if (empLista.length === 0) {
+                        return (
+                          <span className="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-900 border border-amber-300 text-[11px] font-bold">
+                            Solo cliente (sin empresas aún)
+                          </span>
+                        );
+                      }
+                      return (
+                        <div className="flex flex-wrap gap-1">
+                          {empLista.map((emp, idx) => (
+                            <span
+                              key={`${emp.ruc}-${emp.razon_social}-${idx}`}
+                              className="px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-900 border border-indigo-200 text-[10px] font-bold"
+                            >
+                              {emp.razon_social || 'RUC'}
+                              {emp.ruc ? ` · ${emp.ruc}` : ''}
+                            </span>
+                          ))}
+                        </div>
+                      );
+                    })() : (
                       <span className="px-2.5 py-1 rounded-lg bg-white text-slate-500 border border-slate-200 text-[11px] font-semibold">
                         Todas las razones sociales
                       </span>

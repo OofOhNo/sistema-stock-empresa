@@ -187,15 +187,15 @@ const busquedaController = {
                 wherePedidos.push('1 = 0');
             } else if (polFact.soloCliente) {
                 const matchPedCliente = [];
-                if (polFact.filtroRuc) {
-                    paramsPed.push(polFact.filtroRuc);
-                    matchPedCliente.push(`REGEXP_REPLACE(COALESCE(cl.numero_documento, ''), '[^0-9]', '', 'g') = $${pIdxPed++}`);
+                if (polFact.filtrosRuc.length > 0) {
+                    paramsPed.push(polFact.filtrosRuc);
+                    matchPedCliente.push(`REGEXP_REPLACE(COALESCE(cl.numero_documento, ''), '[^0-9]', '', 'g') = ANY($${pIdxPed++}::text[])`);
                 }
-                if (polFact.filtroRazonSocial) {
-                    paramsPed.push(polFact.filtroRazonSocial);
+                if (polFact.filtrosRazonSocial.length > 0) {
+                    paramsPed.push(polFact.filtrosRazonSocial);
                     const idxRazon = pIdxPed++;
                     matchPedCliente.push(
-                        `(LOWER(REGEXP_REPLACE(TRIM(COALESCE(cl.razon_social_o_nombre, '')), '\\s+', ' ', 'g')) = $${idxRazon} OR LOWER(REGEXP_REPLACE(TRIM(COALESCE(cl.nombre_comercial, '')), '\\s+', ' ', 'g')) = $${idxRazon})`
+                        `(LOWER(REGEXP_REPLACE(TRIM(COALESCE(cl.razon_social_o_nombre, '')), '\\s+', ' ', 'g')) = ANY($${idxRazon}::text[]) OR LOWER(REGEXP_REPLACE(TRIM(COALESCE(cl.nombre_comercial, '')), '\\s+', ' ', 'g')) = ANY($${idxRazon}::text[]))`
                     );
                 }
                 wherePedidos.push(matchPedCliente.length > 0 ? `(${matchPedCliente.join(' OR ')})` : '1 = 0');

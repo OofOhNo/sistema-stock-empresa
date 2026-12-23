@@ -17,6 +17,7 @@ import Organizacion from './pages/Organizacion';
 import Mensajes from './pages/Mensajes';
 import CalendarioPagos from './pages/CalendarioPagos';
 import CreaTuSistema from './pages/CreaTuSistema';
+import VistaPreviaModulo from './components/VistaPreviaModulo';
 import api from './api';
 import toast, { Toaster } from 'react-hot-toast';
 
@@ -141,9 +142,13 @@ export default function App() {
     );
   }
 
+  const esAdminCentral = usuario?.rol === 'Admin Central' || usuario?.nombre_rol === 'Admin Central';
+  const esSoloCliente = !esAdminCentral && Boolean(usuario?.facturacion_solo_cliente);
+  const puedeVerCreaSistema = esAdminCentral || Boolean(usuario?.permisos?.crea_tu_sistema?.puede_ver || usuario?.permisos?.crea_tu_sistema?.puede_editar);
+
   const tieneAccesoVista = (vista) => {
     if (!vista || vista === 'dashboard') return true;
-    if (usuario?.rol === 'Admin Central' || usuario?.nombre_rol === 'Admin Central') return true;
+    if (esAdminCentral) return true;
     const moduloPermiso = vista === 'despacho' ? 'pedidos' : vista;
     const perm = usuario?.permisos?.[moduloPermiso];
     return Boolean(perm?.puede_ver || perm?.puede_editar);
@@ -151,6 +156,21 @@ export default function App() {
 
   const renderizarVista = () => {
     if (!tieneAccesoVista(vistaActual)) {
+      if (esSoloCliente && vistaActual !== 'crea_tu_sistema') {
+        return (
+          <VistaPreviaModulo
+            modulo={vistaActual}
+            puedeVerCreaSistema={puedeVerCreaSistema}
+            onIrACreaSistema={() => {
+              if (puedeVerCreaSistema) {
+                cambiarVista('crea_tu_sistema');
+              } else {
+                toast('Consulta con el administrador para habilitar más información sobre E&E SOFTWARE.', { icon: 'ℹ️' });
+              }
+            }}
+          />
+        );
+      }
       return <Dashboard usuario={usuario} setVistaActual={cambiarVista} />;
     }
     switch (vistaActual) {
