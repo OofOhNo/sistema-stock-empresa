@@ -8,12 +8,15 @@ import api from '../api';
 
 export default function ModalAccesoFacturacionUsuario({
   usuario,
+  rolTieneFacturacion = true,
+  onActivarFacturacionRol = null,
   onClose,
   onGuardado
 }) {
   const [clientes, setClientes] = useState([]);
   const [cargandoClientes, setCargandoClientes] = useState(true);
   const [guardando, setGuardando] = useState(false);
+  const [activandoRol, setActivandoRol] = useState(false);
 
   const [seccionFacturacion, setSeccionFacturacion] = useState(() => usuario?.seccion_facturacion || 'AMBAS');
   const [soloCliente, setSoloCliente] = useState(() => Boolean(usuario?.facturacion_solo_cliente));
@@ -172,6 +175,34 @@ export default function ModalAccesoFacturacionUsuario({
           {esCuentaAdmin && (
             <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-900 font-semibold">
               Las cuentas con rol <strong>Admin Central</strong> siempre tienen acceso completo a todos los comprobantes y guías. Solo puedes ajustar la visibilidad individual de &ldquo;Crea tu propio sistema&rdquo;.
+            </div>
+          )}
+
+          {!esCuentaAdmin && !rolTieneFacturacion && (
+            <div className="p-3.5 bg-amber-50 border border-amber-300 rounded-xl text-amber-950 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-start gap-2 min-w-0 flex-1">
+                <AlertTriangle size={16} className="text-amber-600 shrink-0 mt-0.5" />
+                <span>
+                  El rol <strong>{usuario.nombre_rol}</strong> tiene desactivado el módulo <strong>Facturación</strong>. Actívalo para que este usuario pueda entrar a ver sus comprobantes.
+                </span>
+              </div>
+              {onActivarFacturacionRol && (
+                <button
+                  type="button"
+                  disabled={activandoRol}
+                  onClick={async () => {
+                    setActivandoRol(true);
+                    try {
+                      await onActivarFacturacionRol();
+                    } finally {
+                      setActivandoRol(false);
+                    }
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-xs cursor-pointer shrink-0 disabled:opacity-50"
+                >
+                  {activandoRol ? 'Activando...' : 'Activar en su rol'}
+                </button>
+              )}
             </div>
           )}
 

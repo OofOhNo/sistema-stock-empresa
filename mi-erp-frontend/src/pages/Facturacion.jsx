@@ -86,6 +86,11 @@ export default function Facturacion({ usuario }) {
   const [paginaNotas, setPaginaNotas] = useState(1);
   const [porPaginaNotas, setPorPaginaNotas] = useState(15);
 
+  // Estados Modo Emergencia / Pánico y Desbloqueo Secreto
+  const [modoEmergencia, setModoEmergencia] = useState(() => {
+    return localStorage.getItem('erp_modo_emergencia') === 'true';
+  });
+
   // Permisos y secciones
   const esAdminCentral = usuario?.rol === 'Admin Central';
   const puedeEditarFacturacion = esAdminCentral || usuario?.permisos?.facturacion?.puede_editar === true;
@@ -102,13 +107,35 @@ export default function Facturacion({ usuario }) {
   const mostrarTabBoletasAuto = !modoEmergencia && puedeVerBoletas && !esSoloCliente;
 
   // Pestaña principal activa: 'pedidos' | 'manual' | 'notas' | 'historial' | 'gre' | 'boletas_auto'
-  const [tabActiva, setTabActiva] = useState(() => {
+  const [tabActivaRaw, setTabActiva] = useState(() => {
     if (tieneAccesoPedidos) return 'pedidos';
     if (tieneAccesoManual) return 'manual';
     if (mostrarTabHistorial) return 'historial';
     if (mostrarTabGuias) return 'gre';
     return 'notas';
   });
+
+  const esTabPermitida = (tab) =>
+    (tab === 'pedidos' && tieneAccesoPedidos) ||
+    (tab === 'manual' && tieneAccesoManual) ||
+    (tab === 'notas' && !modoEmergencia) ||
+    (tab === 'historial' && mostrarTabHistorial) ||
+    (tab === 'gre' && mostrarTabGuias) ||
+    (tab === 'boletas_auto' && mostrarTabBoletasAuto);
+
+  const tabActiva = esTabPermitida(tabActivaRaw)
+    ? tabActivaRaw
+    : tieneAccesoPedidos
+      ? 'pedidos'
+      : tieneAccesoManual
+        ? 'manual'
+        : mostrarTabHistorial
+          ? 'historial'
+          : mostrarTabGuias
+            ? 'gre'
+            : !modoEmergencia
+              ? 'notas'
+              : tabActivaRaw;
 
   // Modal Emitir Comprobante (Por Pedido)
   const [modalEmitir, setModalEmitir] = useState(false);
@@ -202,9 +229,6 @@ export default function Facturacion({ usuario }) {
   const [probandoConexion, setProbandoConexion] = useState(false);
 
   // Estados Modo Emergencia / Pánico y Desbloqueo Secreto
-  const [modoEmergencia, setModoEmergencia] = useState(() => {
-    return localStorage.getItem('erp_modo_emergencia') === 'true';
-  });
   const [modalConfirmarEmergencia, setModalConfirmarEmergencia] = useState(false);
   const [modalDesbloqueoSecreto, setModalDesbloqueoSecreto] = useState(false);
   const [pinDesbloqueo, setPinDesbloqueo] = useState('');
@@ -1797,32 +1821,6 @@ export default function Facturacion({ usuario }) {
       return true;
     });
   }, [comprobantes, modoEmergencia, puedeVerFacturas, puedeVerBoletas, puedeVerNotasCredito]);
-
-  useEffect(() => {
-    const tabPermitida =
-      (tabActiva === 'pedidos' && tieneAccesoPedidos) ||
-      (tabActiva === 'manual' && tieneAccesoManual) ||
-      (tabActiva === 'notas' && !modoEmergencia) ||
-      (tabActiva === 'historial' && mostrarTabHistorial) ||
-      (tabActiva === 'gre' && mostrarTabGuias) ||
-      (tabActiva === 'boletas_auto' && mostrarTabBoletasAuto);
-
-    if (!tabPermitida) {
-      if (tieneAccesoPedidos) setTabActiva('pedidos');
-      else if (tieneAccesoManual) setTabActiva('manual');
-      else if (mostrarTabHistorial) setTabActiva('historial');
-      else if (mostrarTabGuias) setTabActiva('gre');
-      else if (!modoEmergencia) setTabActiva('notas');
-    }
-  }, [
-    tabActiva,
-    tieneAccesoPedidos,
-    tieneAccesoManual,
-    mostrarTabHistorial,
-    mostrarTabGuias,
-    mostrarTabBoletasAuto,
-    modoEmergencia
-  ]);
 
   const comprobantesVencidos = useMemo(
     () => comprobantesVisibles.filter(c => c.esta_vencida === true),

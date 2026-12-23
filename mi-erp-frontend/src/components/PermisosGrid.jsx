@@ -34,7 +34,12 @@ const OPCIONES_JERARQUIA = [
   { val: 10, label: 'Nivel 10 — Mínimo' },
 ];
 
-export default function PermisosGrid({ puedeEditar = true, usuarioLogueado, onPermisoCambiado }) {
+export default function PermisosGrid({
+  puedeEditar = true,
+  usuarioLogueado,
+  onPermisoCambiado,
+  onIrAFacturacionClientes
+}) {
   const [permisos, setPermisos] = useState([]);
   const [rolesList, setRolesList] = useState([]);
   const [cargando, setCargando] = useState(true);
@@ -433,6 +438,27 @@ export default function PermisosGrid({ puedeEditar = true, usuarioLogueado, onPe
           </div>
         )}
       </div>
+
+      {/* ACCESO DIRECTO A RESTRICCIÓN POR CLIENTE / RAZÓN SOCIAL EN FACTURACIÓN */}
+      {onIrAFacturacionClientes && (
+        <div className="p-4 bg-gradient-to-r from-indigo-50 to-sky-50 rounded-xl border border-indigo-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h4 className="text-sm font-bold text-blue-950">
+              Facturación para Clientes: elegir qué Razón Social / RUC ve qué facturas y documentos
+            </h4>
+            <p className="text-xs text-slate-600 mt-0.5">
+              Desde la pestaña <strong>Facturación y Clientes</strong> puedes activar/desactivar Facturación o &ldquo;Crea tu propio sistema&rdquo; por rol y restringir cada usuario a su RUC/Razón Social, Facturas, Boletas, Notas de Crédito y Guías.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onIrAFacturacionClientes}
+            className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shrink-0 cursor-pointer transition-colors"
+          >
+            Abrir Facturación y Clientes →
+          </button>
+        </div>
+      )}
 
       {/* ACCESO MULTI-SEDES POR ROL */}
       <div className="p-4 bg-indigo-50/60 rounded-xl border border-indigo-100">

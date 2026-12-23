@@ -5,13 +5,14 @@ import {
   ShieldCheck, History, Eye, EyeOff, RefreshCw, X,
   UserPlus, ShieldPlus, Phone, Search, Loader2,
   Trash2, AlertTriangle, Layers, KeyRound, Copy, CheckCircle2,
-  Clock, Mail, Save, Globe, Pencil
+  Clock, Mail, Save, Globe, Pencil, FileText
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import PermisosGrid from '../components/PermisosGrid';
 import ModalRolFormulario from '../components/ModalRolFormulario';
 import ModalEliminarRol from '../components/ModalEliminarRol';
 import ModalAccesoFacturacionUsuario from '../components/ModalAccesoFacturacionUsuario';
+import PanelFacturacionClientes from '../components/PanelFacturacionClientes';
 import {
   formatearDuracionSesionLegible
 } from '../utils/sesionRol';
@@ -925,6 +926,15 @@ export default function Usuarios({ usuarioLogueado, onPermisosActualizados }) {
           <span>Permisos por Rol</span>
         </button>
         <button
+          onClick={() => setTabActual('facturacion_clientes')}
+          className={`px-4 py-2 rounded-lg text-sm font-semibold transition-colors flex items-center space-x-2 cursor-pointer ${
+            tabActual === 'facturacion_clientes' ? 'bg-white text-indigo-600 shadow-xs' : 'text-slate-500 hover:text-slate-700'
+          }`}
+        >
+          <FileText size={16} />
+          <span>Facturación y Clientes</span>
+        </button>
+        <button
           onClick={() => setTabActual('auditoria')}
           className={`px-4 py-2 rounded-lg text-sm font-semibold transition-colors flex items-center space-x-2 cursor-pointer ${
             tabActual === 'auditoria' ? 'bg-white text-indigo-600 shadow-xs' : 'text-slate-500 hover:text-slate-700'
@@ -1452,7 +1462,23 @@ export default function Usuarios({ usuarioLogueado, onPermisosActualizados }) {
         <PermisosGrid
           puedeEditar={puedeEditarUsuarios}
           usuarioLogueado={usuarioLogueado}
+          onIrAFacturacionClientes={() => setTabActual('facturacion_clientes')}
           onPermisoCambiado={() => {
+            void cargarDatos(true);
+            onPermisosActualizados?.();
+          }}
+        />
+      )}
+
+      {/* TAB: FACTURACIÓN Y CLIENTES (RUC / RAZÓN SOCIAL, DOCS Y PROMO E&E) */}
+      {tabActual === 'facturacion_clientes' && (
+        <PanelFacturacionClientes
+          usuarios={usuarios}
+          roles={rolesDinamicos}
+          permisosLista={permisosListaRoles}
+          puedeEditar={puedeEditarUsuarios}
+          onConfigurarUsuario={(u) => setModalAccesoFactUsuario(u)}
+          onPermisoRolActualizado={() => {
             void cargarDatos(true);
             onPermisosActualizados?.();
           }}
@@ -2333,18 +2359,47 @@ export default function Usuarios({ usuarioLogueado, onPermisosActualizados }) {
           </div>
         </div>
       )}
-      {modalAccesoFactUsuario && (
-        <ModalAccesoFacturacionUsuario
-          usuario={modalAccesoFactUsuario}
-          onClose={() => setModalAccesoFactUsuario(null)}
-          onGuardado={async () => {
-            await cargarDatos(true);
-            if (modalAccesoFactUsuario.id_usuario === usuarioLogueado?.id_usuario) {
-              onPermisosActualizados?.();
+      {modalAccesoFactUsuario && (() => {
+        const esAdminModal =
+          modalAccesoFactUsuario.nombre_rol === 'Admin Central' ||
+          Number(modalAccesoFactUsuario.rol_id) === 1;
+        const permFactRol = permisosListaRoles.find(
+          (p) => Number(p.rol_id) === Number(modalAccesoFactUsuario.rol_id) && p.modulo === 'facturacion'
+        );
+        const rolTieneFact = esAdminModal || Boolean(permFactRol?.puede_ver || permFactRol?.puede_editar);
+        return (
+          <ModalAccesoFacturacionUsuario
+            usuario={modalAccesoFactUsuario}
+            rolTieneFacturacion={rolTieneFact}
+            onActivarFacturacionRol={
+              puedeEditarUsuarios && !esAdminModal
+                ? async () => {
+                    try {
+                      await api.put('/usuarios/permisos', {
+                        rol_id: modalAccesoFactUsuario.rol_id,
+                        modulo: 'facturacion',
+                        puede_ver: true,
+                        puede_editar: Boolean(permFactRol?.puede_editar)
+                      });
+                      toast.success(`Facturación habilitada para el rol "${modalAccesoFactUsuario.nombre_rol}".`);
+                      await cargarDatos(true);
+                      onPermisosActualizados?.();
+                    } catch (err) {
+                      toast.error(err.response?.data?.mensaje || 'No se pudo activar Facturación para este rol.');
+                    }
+                  }
+                : null
             }
-          }}
-        />
-      )}
+            onClose={() => setModalAccesoFactUsuario(null)}
+            onGuardado={async () => {
+              await cargarDatos(true);
+              if (modalAccesoFactUsuario.id_usuario === usuarioLogueado?.id_usuario) {
+                onPermisosActualizados?.();
+              }
+            }}
+          />
+        );
+      })()}
     </div>
   );
 }
