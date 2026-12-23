@@ -99,6 +99,12 @@ const Stock = {
                 LEFT JOIN unidades_medida um ON p.id_unidad = um.id_unidad
                 LEFT JOIN tipos_producto tp ON p.id_tipo_producto = tp.id_tipo_producto
                 WHERE p.activo = true
+                  AND EXISTS (
+                      SELECT 1 FROM productos_ubicaciones pu
+                      WHERE pu.id_producto = p.id_producto
+                        AND pu.id_ubicacion = $1::int
+                        AND pu.activo = TRUE
+                  )
                 ORDER BY ${orderBy};
             `;
             const resultado = await pool.query(query, [idUbicacion]);
@@ -134,7 +140,13 @@ const Stock = {
                     COALESCE(SUM(i.cantidad_fisica), 0) AS total_fisico,
                     COALESCE(SUM(i.cantidad_reservada), 0) AS total_reservado,
                     COALESCE(SUM(i.cantidad_fisica - i.cantidad_reservada), 0) AS total_disponible,
-                    COALESCE(vg.total_vendido, 0) AS total_vendido
+                    COALESCE(vg.total_vendido, 0) AS total_vendido,
+                    COALESCE((
+                        SELECT ARRAY_AGG(pu.id_ubicacion ORDER BY pu.id_ubicacion)
+                        FROM productos_ubicaciones pu
+                        JOIN ubicaciones ub ON ub.id_ubicacion = pu.id_ubicacion
+                        WHERE pu.id_producto = p.id_producto AND pu.activo = TRUE AND COALESCE(ub.activo, TRUE) = TRUE
+                    ), ARRAY[]::int[]) AS ubicaciones_ids
                 FROM productos p
                 LEFT JOIN inventario i ON p.id_producto = i.id_producto
                 LEFT JOIN ventas_global vg ON p.id_producto = vg.id_producto
@@ -177,21 +189,24 @@ const Stock = {
                     COALESCE(um.codigo, 'NIU') AS codigo_unidad,
                     s.id_ubicacion,
                     s.nombre AS nombre_ubicacion,
-                    i.cantidad_fisica,
-                    i.cantidad_reservada,
-                    (i.cantidad_fisica - i.cantidad_reservada) AS cantidad_disponible,
-                    i.cantidad_fisica AS total_fisico,
-                    i.cantidad_reservada AS total_reservado,
-                    (i.cantidad_fisica - i.cantidad_reservada) AS total_disponible,
+                    COALESCE(i.cantidad_fisica, 0) AS cantidad_fisica,
+                    COALESCE(i.cantidad_reservada, 0) AS cantidad_reservada,
+                    COALESCE(i.cantidad_fisica - i.cantidad_reservada, 0) AS cantidad_disponible,
+                    COALESCE(i.cantidad_fisica, 0) AS total_fisico,
+                    COALESCE(i.cantidad_reservada, 0) AS total_reservado,
+                    COALESCE(i.cantidad_fisica - i.cantidad_reservada, 0) AS total_disponible,
                     COALESCE(vps.total_vendido, 0) AS total_vendido,
                     i.ultima_actualizacion
-                FROM inventario i
-                JOIN productos p ON i.id_producto = p.id_producto
-                JOIN ubicaciones s ON i.id_ubicacion = s.id_ubicacion
-                LEFT JOIN ventas_por_sede vps ON i.id_producto = vps.id_producto AND i.id_ubicacion = vps.id_ubicacion
+                FROM productos_ubicaciones pu
+                JOIN productos p ON pu.id_producto = p.id_producto
+                JOIN ubicaciones s ON pu.id_ubicacion = s.id_ubicacion
+                LEFT JOIN inventario i ON i.id_producto = pu.id_producto AND i.id_ubicacion = pu.id_ubicacion
+                LEFT JOIN ventas_por_sede vps ON pu.id_producto = vps.id_producto AND pu.id_ubicacion = vps.id_ubicacion
                 LEFT JOIN unidades_medida um ON p.id_unidad = um.id_unidad
                 LEFT JOIN tipos_producto tp ON p.id_tipo_producto = tp.id_tipo_producto
                 WHERE p.activo = true
+                  AND COALESCE(s.activo, TRUE) = TRUE
+                  AND pu.activo = TRUE
                 ORDER BY ${orderBy};
             `;
             const resultado = await pool.query(query);
@@ -226,6 +241,10 @@ const Stock = {
                     JOIN ubicaciones u ON i.id_ubicacion = u.id_ubicacion
                     WHERE p.activo = true
                       AND i.id_ubicacion = $1
+                      AND EXISTS (
+                          SELECT 1 FROM productos_ubicaciones pu
+                          WHERE pu.id_producto = p.id_producto AND pu.id_ubicacion = i.id_ubicacion AND pu.activo = TRUE
+                      )
                       AND (i.cantidad_fisica - i.cantidad_reservada) <= p.stock_minimo
                     ORDER BY cantidad_disponible ASC, p.nombre ASC;
                 `;
@@ -252,6 +271,10 @@ const Stock = {
                     JOIN productos p ON i.id_producto = p.id_producto
                     JOIN ubicaciones u ON i.id_ubicacion = u.id_ubicacion
                     WHERE p.activo = true
+                      AND EXISTS (
+                          SELECT 1 FROM productos_ubicaciones pu
+                          WHERE pu.id_producto = p.id_producto AND pu.id_ubicacion = i.id_ubicacion AND pu.activo = TRUE
+                      )
                       AND (i.cantidad_fisica - i.cantidad_reservada) <= p.stock_minimo
 
                     UNION ALL

@@ -4664,16 +4664,27 @@ export default function Facturacion({ usuario }) {
                   </button>
                 </div>
 
-                {productos.length === 0 && (
+                {(() => {
+                  const productosSedeManual = manualUbicacionId
+                    ? productos.filter((pr) => {
+                        if (esProductoVariosCatalogo(pr)) return true;
+                        if (!Array.isArray(pr.ubicaciones_ids) || pr.ubicaciones_ids.length === 0) return false;
+                        return pr.ubicaciones_ids.map(Number).includes(Number(manualUbicacionId));
+                      })
+                    : productos;
+
+                  return (
+                    <>
+                {productosSedeManual.length === 0 && (
                   <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-xl text-[11px] text-amber-900">
-                    No hay productos activos en tu catálogo ahora mismo. Puedes escribir libremente la descripción de cada producto o servicio abajo, o reactivar productos en el módulo <strong>Productos</strong>.
+                    No hay productos habilitados para esta sede ahora mismo. Puedes escribir libremente la descripción abajo o asignar productos a esta sede en el módulo <strong>Productos</strong>.
                   </div>
                 )}
 
                 {manualItems.map((it, idx) => {
                   const prodManual = productos.find(pr => String(pr.id_producto) === String(it.id_producto));
                   const infoUnidadManual = obtenerInfoUnidad(prodManual || it);
-                  const usaDescripcionLibre = Boolean(it.es_varios) || !it.id_producto || esProductoVariosCatalogo(prodManual) || productos.length === 0;
+                  const usaDescripcionLibre = Boolean(it.es_varios) || !it.id_producto || esProductoVariosCatalogo(prodManual) || productosSedeManual.length === 0;
                   return (
                   <div key={idx} className="bg-white p-3.5 rounded-xl border border-slate-200 space-y-2.5 text-xs">
                     {/* Fila 1: Nombre producto a lo ancho completo */}
@@ -4681,9 +4692,9 @@ export default function Facturacion({ usuario }) {
                       <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-500">
                         {usaDescripcionLibre ? 'Nombre producto (Buscador / Productos varios *)' : 'Nombre producto'}
                       </label>
-                      {productos.length > 0 && (
+                      {productosSedeManual.length > 0 && (
                         <SelectorProductoBuscador
-                          productos={productos}
+                          productos={productosSedeManual}
                           value={it.id_producto || ''}
                           esVarios={usaDescripcionLibre}
                           onSelectProducto={(prod, esVar) => seleccionarProductoManual(idx, prod, esVar)}
@@ -4780,6 +4791,9 @@ export default function Facturacion({ usuario }) {
                   </div>
                   );
                 })}
+                    </>
+                  );
+                })()}
               </div>
 
               {manualTipoComp === '01' && (() => {

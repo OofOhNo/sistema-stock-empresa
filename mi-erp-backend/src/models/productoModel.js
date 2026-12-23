@@ -11,26 +11,106 @@ function normalizarDiasCaducidad(valor) {
     return numero;
 }
 
+function normalizarUbicacionesIds(valor) {
+    if (valor === undefined || valor === null) return null;
+    if (!Array.isArray(valor)) {
+        throw new Error('La lista de sedes seleccionadas no es válida.');
+    }
+    return Array.from(
+        new Set(
+            valor
+                .map((v) => parseInt(v, 10))
+                .filter((n) => Number.isInteger(n) && n > 0)
+        )
+    );
+}
+
+async function sincronizarUbicacionesProducto(db, idProducto, ubicacionesIdsRaw, esCreacion = false) {
+    const idsNorm = normalizarUbicacionesIds(ubicacionesIdsRaw);
+    if (idsNorm === null) {
+        if (!esCreacion) return null;
+        const { rows } = await db.query(`
+            INSERT INTO productos_ubicaciones (id_producto, id_ubicacion, activo)
+            SELECT $1::int, u.id_ubicacion, TRUE
+            FROM ubicaciones u
+            WHERE COALESCE(u.activo, TRUE) = TRUE
+            ON CONFLICT (id_producto, id_ubicacion) DO UPDATE SET activo = TRUE
+            RETURNING id_ubicacion;
+        `, [idProducto]);
+        return rows.map((r) => r.id_ubicacion);
+    }
+
+    if (idsNorm.length === 0) {
+        throw new Error('Debes asignar el producto al menos a una sede.');
+    }
+
+    const resVal = await db.query(
+        'SELECT id_ubicacion FROM ubicaciones WHERE id_ubicacion = ANY($1::int[]) AND COALESCE(activo, TRUE) = TRUE',
+        [idsNorm]
+    );
+    if (resVal.rows.length !== idsNorm.length) {
+        throw new Error('Una o más sedes seleccionadas no existen o están inactivas.');
+    }
+
+    await db.query('DELETE FROM productos_ubicaciones WHERE id_producto = $1::int', [idProducto]);
+    await db.query(`
+        INSERT INTO productos_ubicaciones (id_producto, id_ubicacion, activo)
+        SELECT $1::int, unnest($2::int[]), TRUE
+        ON CONFLICT (id_producto, id_ubicacion) DO UPDATE SET activo = TRUE;
+    `, [idProducto, idsNorm]);
+
+    return idsNorm;
+}
+
+const SELECT_UBICACIONES_SQL = `
+    COALESCE((
+        SELECT ARRAY_AGG(pu.id_ubicacion ORDER BY pu.id_ubicacion)
+        FROM productos_ubicaciones pu
+        JOIN ubicaciones ub ON ub.id_ubicacion = pu.id_ubicacion
+        WHERE pu.id_producto = p.id_producto AND pu.activo = TRUE AND COALESCE(ub.activo, TRUE) = TRUE
+    ), ARRAY[]::int[]) AS ubicaciones_ids,
+    COALESCE((
+        SELECT jsonb_agg(jsonb_build_object('id_ubicacion', ub.id_ubicacion, 'nombre', ub.nombre) ORDER BY ub.id_ubicacion)
+        FROM productos_ubicaciones pu
+        JOIN ubicaciones ub ON ub.id_ubicacion = pu.id_ubicacion
+        WHERE pu.id_producto = p.id_producto AND pu.activo = TRUE AND COALESCE(ub.activo, TRUE) = TRUE
+    ), '[]'::jsonb) AS ubicaciones
+`;
+
 class ProductoModel {
-    static async getAll(incluirInactivos = false) {
-        let query = `
+    static async getAll(incluirInactivos = false, idUbicacion = null) {
+        const params = [];
+        const conds = [];
+        if (!incluirInactivos) {
+            conds.push('p.activo = true');
+        }
+        const ubNum = idUbicacion ? parseInt(idUbicacion, 10) : null;
+        if (ubNum && Number.isInteger(ubNum)) {
+            params.push(ubNum);
+            conds.push(`EXISTS (
+                SELECT 1 FROM productos_ubicaciones pu
+                WHERE pu.id_producto = p.id_producto AND pu.id_ubicacion = $${params.length}::int AND pu.activo = TRUE
+            )`);
+        }
+
+        const whereClause = conds.length > 0 ? `WHERE ${conds.join(' AND ')}` : '';
+        const query = `
             SELECT 
                 p.*,
                 (p.precio_venta - COALESCE(p.precio_costo, 0)) AS margen,
                 u.codigo AS codigo_unidad,
                 u.simbolo AS simbolo_unidad,
                 COALESCE(p.unidad_medida, u.nombre, 'Unidad') AS unidad_medida_nombre,
-                COALESCE(tp.nombre, 'Sin Tipo') AS tipo_producto_nombre
+                COALESCE(tp.nombre, 'Sin Tipo') AS tipo_producto_nombre,
+                ${SELECT_UBICACIONES_SQL}
             FROM productos p
             LEFT JOIN unidades_medida u ON p.id_unidad = u.id_unidad
             LEFT JOIN tipos_producto tp ON p.id_tipo_producto = tp.id_tipo_producto
+            ${whereClause}
+            ORDER BY p.id_producto DESC
         `;
-        if (!incluirInactivos) {
-            query += ` WHERE p.activo = true`;
-        }
-        query += ` ORDER BY p.id_producto DESC`;
-        
-        const { rows } = await pool.query(query);
+
+        const { rows } = await pool.query(query, params);
         return rows;
     }
 
@@ -42,7 +122,8 @@ class ProductoModel {
                 u.codigo AS codigo_unidad,
                 u.simbolo AS simbolo_unidad,
                 COALESCE(p.unidad_medida, u.nombre, 'Unidad') AS unidad_medida_nombre,
-                COALESCE(tp.nombre, 'Sin Tipo') AS tipo_producto_nombre
+                COALESCE(tp.nombre, 'Sin Tipo') AS tipo_producto_nombre,
+                ${SELECT_UBICACIONES_SQL}
             FROM productos p
             LEFT JOIN unidades_medida u ON p.id_unidad = u.id_unidad
             LEFT JOIN tipos_producto tp ON p.id_tipo_producto = tp.id_tipo_producto
@@ -60,7 +141,8 @@ class ProductoModel {
             id_tipo_producto,
             tipo_afectacion_igv, codigo_producto_sunat,
             cliente_habitual,
-            dias_caducidad_promedio
+            dias_caducidad_promedio,
+            ubicaciones_ids
         } = data;
         
         const query = `
@@ -89,7 +171,9 @@ class ProductoModel {
         ];
         
         const { rows } = await db.query(query, values);
-        return rows[0];
+        const creado = rows[0];
+        const idsAsignados = await sincronizarUbicacionesProducto(db, creado.id_producto, ubicaciones_ids, true);
+        return { ...creado, ubicaciones_ids: idsAsignados };
     }
 
     static async update(id, data, db = pool) {
@@ -99,7 +183,8 @@ class ProductoModel {
             id_unidad, unidad_medida, id_tipo_producto,
             tipo_afectacion_igv, codigo_producto_sunat,
             cliente_habitual,
-            dias_caducidad_promedio
+            dias_caducidad_promedio,
+            ubicaciones_ids
         } = data;
 
         const actualizaClienteHabitual = cliente_habitual !== undefined;
@@ -148,7 +233,13 @@ class ProductoModel {
         ];
 
         const { rows } = await db.query(query, values);
-        return rows[0];
+        const actualizado = rows[0];
+        if (!actualizado) return null;
+        if (ubicaciones_ids !== undefined) {
+            const idsAsignados = await sincronizarUbicacionesProducto(db, actualizado.id_producto, ubicaciones_ids, false);
+            return { ...actualizado, ubicaciones_ids: idsAsignados };
+        }
+        return actualizado;
     }
 
     static async delete(id, db = pool) {

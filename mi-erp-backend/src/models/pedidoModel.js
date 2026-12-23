@@ -32,6 +32,14 @@ const Pedido = {
                     throw new Error(`El producto "${prodDB.nombre}" está desactivado y no puede venderse.`);
                 }
 
+                const resAsignacion = await client.query(
+                    'SELECT 1 FROM productos_ubicaciones WHERE id_producto = $1 AND id_ubicacion = $2 AND activo = TRUE LIMIT 1',
+                    [item.id_producto, id_ubicacion]
+                );
+                if (resAsignacion.rows.length === 0) {
+                    throw new Error(`El producto "${prodDB.nombre}" no está habilitado para la sede seleccionada.`);
+                }
+
                 const validacionCant = parsearCantidadPorUnidad(item.cantidad, prodDB);
                 if (!validacionCant.valido) {
                     throw new Error(validacionCant.mensaje);

@@ -1,12 +1,12 @@
 import { useState, useEffect, useCallback } from 'react';
 import toast from 'react-hot-toast';
 import api from '../api';
-import { Package, Edit, Trash, Plus, Ruler, Search, AlertTriangle, X, Check } from 'lucide-react';
+import { Package, Edit, Trash, Plus, Ruler, Search, AlertTriangle, X, Check, MapPin } from 'lucide-react';
 import { obtenerInfoUnidad } from '../utils/unidades';
 import { exportarTablaExcel } from '../utils/excelExport';
 import BotonExportarExcel from '../components/BotonExportarExcel';
 
-const crearFormProductoInicial = (idUnidad = '') => ({
+const crearFormProductoInicial = (idUnidad = '', ubicacionesIds = []) => ({
   sku: '',
   nombre: '',
   descripcion: '',
@@ -19,7 +19,8 @@ const crearFormProductoInicial = (idUnidad = '') => ({
   tipo_afectacion_igv: '10',
   cliente_habitual: '',
   caducidad_valor: '',
-  caducidad_unidad: 'DIAS'
+  caducidad_unidad: 'DIAS',
+  ubicaciones_ids: ubicacionesIds
 });
 
 function calcularDiasCaducidadPromedio(valor, unidad) {
@@ -59,12 +60,17 @@ export default function Productos({ usuario }) {
   const [unidades, setUnidades] = useState([]);
   const [tiposProducto, setTiposProducto] = useState([]);
   const [clientesLista, setClientesLista] = useState([]);
+  const [ubicacionesLista, setUbicacionesLista] = useState([]);
+  const [filtroSede, setFiltroSede] = useState('todas');
   const [cargando, setCargando] = useState(true);
   const [busqueda, setBusqueda] = useState('');
   const [puedeEditarBackend, setPuedeEditarBackend] = useState(null);
+  const esAdminCentral = usuario?.rol === 'Admin Central';
+  const puedeVerOtrasUbicaciones = esAdminCentral || usuario?.puede_ver_otras_ubicaciones === true;
+  const idUbicacionUsuario = usuario?.id_ubicacion;
   const puedeEditar =
     puedeEditarBackend ??
-    (usuario?.rol === 'Admin Central' || usuario?.permisos?.productos?.puede_editar === true);
+    (esAdminCentral || usuario?.permisos?.productos?.puede_editar === true);
 
   const [form, setForm] = useState(() => crearFormProductoInicial());
   const [editando, setEditando] = useState(null);
@@ -91,11 +97,12 @@ export default function Productos({ usuario }) {
   const cargarDatos = useCallback(async () => {
     setCargando(true);
     try {
-      const [resProd, resUni, resTipos, resCli] = await Promise.all([
+      const [resProd, resUni, resTipos, resCli, resUbic] = await Promise.all([
         api.get('/productos'),
         api.get('/productos/unidades'),
         api.get('/productos/tipos').catch(() => ({ data: { tipos: [] } })),
-        api.get('/clientes').catch(() => ({ data: { datos: [] } }))
+        api.get('/clientes').catch(() => ({ data: { datos: [] } })),
+        api.get('/ubicaciones').catch(() => ({ data: { datos: [] } }))
       ]);
       const listaProds = Array.isArray(resProd.data)
         ? resProd.data
@@ -110,15 +117,25 @@ export default function Productos({ usuario }) {
       setUnidades(listaUnidades);
       setTiposProducto(resTipos.data?.tipos || []);
       setClientesLista(resCli.data?.datos || resCli.data?.clientes || []);
-      if (listaUnidades.length > 0) {
-        setForm((f) => (f.id_unidad ? f : { ...f, id_unidad: listaUnidades[0].id_unidad }));
+      const listaUbic = (resUbic.data?.ubicaciones || resUbic.data?.datos || []).filter((u) => u.activo !== false);
+      setUbicacionesLista(listaUbic);
+      const idsUbicDefault = puedeVerOtrasUbicaciones
+        ? listaUbic.map((u) => Number(u.id_ubicacion))
+        : (idUbicacionUsuario ? [Number(idUbicacionUsuario)] : listaUbic.map((u) => Number(u.id_ubicacion)));
+
+      if (listaUnidades.length > 0 || idsUbicDefault.length > 0) {
+        setForm((f) => ({
+          ...f,
+          id_unidad: f.id_unidad || (listaUnidades[0]?.id_unidad ?? ''),
+          ubicaciones_ids: f.ubicaciones_ids?.length > 0 ? f.ubicaciones_ids : idsUbicDefault
+        }));
       }
     } catch {
       toast.error('No se pudo cargar la lista de productos.');
     } finally {
       setCargando(false);
     }
-  }, []);
+  }, [puedeVerOtrasUbicaciones, idUbicacionUsuario]);
 
   useEffect(() => {
     let alive = true;
@@ -179,6 +196,14 @@ export default function Productos({ usuario }) {
       return;
     }
 
+    const sedesIdsSeleccionadas = (Array.isArray(form.ubicaciones_ids) ? form.ubicaciones_ids : [])
+      .map((id) => Number(id))
+      .filter((id) => Number.isInteger(id) && id > 0);
+    if (ubicacionesLista.length > 0 && sedesIdsSeleccionadas.length === 0) {
+      toast.error('Selecciona al menos una sede donde esté disponible este producto.');
+      return;
+    }
+
     setGuardandoProd(true);
     try {
       const unidadSeleccionada = unidades.find(u => String(u.id_unidad) === String(form.id_unidad));
@@ -196,7 +221,8 @@ export default function Productos({ usuario }) {
         id_unidad: form.id_unidad ? parseInt(form.id_unidad, 10) : null,
         unidad_medida: unidadSeleccionada ? unidadSeleccionada.nombre : 'Unidad',
         cliente_habitual: form.cliente_habitual ? form.cliente_habitual.trim() : '',
-        dias_caducidad_promedio: diasCaducidad
+        dias_caducidad_promedio: diasCaducidad,
+        ubicaciones_ids: sedesIdsSeleccionadas.length > 0 ? sedesIdsSeleccionadas : undefined
       };
 
       if (editando) {
@@ -207,7 +233,10 @@ export default function Productos({ usuario }) {
         toast.success('Producto guardado con éxito.');
       }
 
-      setForm(crearFormProductoInicial(unidades[0]?.id_unidad || ''));
+      const idsDefault = puedeVerOtrasUbicaciones
+        ? ubicacionesLista.map((u) => Number(u.id_ubicacion))
+        : (usuario?.id_ubicacion ? [Number(usuario.id_ubicacion)] : []);
+      setForm(crearFormProductoInicial(unidades[0]?.id_unidad || '', idsDefault));
       setEditando(null);
       cargarProductos();
     } catch (err) {
@@ -220,6 +249,9 @@ export default function Productos({ usuario }) {
 
   const handleEdit = (prod) => {
     const caducidad = descomponerDiasCaducidad(prod.dias_caducidad_promedio);
+    const idsProd = Array.isArray(prod.ubicaciones_ids) && prod.ubicaciones_ids.length > 0
+      ? prod.ubicaciones_ids.map((id) => Number(id))
+      : ubicacionesLista.map((u) => Number(u.id_ubicacion));
     setForm({
       sku: prod.sku || '',
       nombre: prod.nombre || '',
@@ -233,10 +265,23 @@ export default function Productos({ usuario }) {
       tipo_afectacion_igv: prod.tipo_afectacion_igv || '10',
       cliente_habitual: prod.cliente_habitual || '',
       caducidad_valor: caducidad.valor,
-      caducidad_unidad: caducidad.unidad
+      caducidad_unidad: caducidad.unidad,
+      ubicaciones_ids: idsProd
     });
     setEditando(prod.id_producto);
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const toggleSedeFormulario = (idUbicacion) => {
+    const idNum = Number(idUbicacion);
+    setForm((prev) => {
+      const actuales = Array.isArray(prev.ubicaciones_ids) ? prev.ubicaciones_ids.map(Number) : [];
+      const existe = actuales.includes(idNum);
+      return {
+        ...prev,
+        ubicaciones_ids: existe ? actuales.filter((x) => x !== idNum) : [...actuales, idNum]
+      };
+    });
   };
 
   const confirmarDesactivarProducto = async () => {
@@ -359,6 +404,10 @@ export default function Productos({ usuario }) {
   };
 
   const productosFiltrados = productos.filter(p => {
+    if (filtroSede !== 'todas') {
+      const ids = Array.isArray(p.ubicaciones_ids) ? p.ubicaciones_ids.map(Number) : [];
+      if (!ids.includes(Number(filtroSede))) return false;
+    }
     const q = busqueda.toLowerCase().trim();
     if (!q) return true;
     return (
@@ -408,6 +457,7 @@ export default function Productos({ usuario }) {
                   { header: 'Caducidad Promedio (días)', value: (p) => (p.dias_caducidad_promedio ? Number(p.dias_caducidad_promedio) : '') },
                   { header: 'Peso Promedio (kg)', value: (p) => Number(p.peso_promedio || 0) },
                   { header: 'Cliente Habitual', value: (p) => p.cliente_habitual || '' },
+                  { header: 'Sedes', value: (p) => (Array.isArray(p.ubicaciones) ? p.ubicaciones.map((u) => u.nombre).join(' / ') : '') },
                   { header: 'Estado', value: (p) => (p.activo === false ? 'Inactivo' : 'Activo') }
                 ]
               })
@@ -670,6 +720,61 @@ export default function Productos({ usuario }) {
                 </p>
               </div>
 
+              {/* Sedes donde está disponible este producto */}
+              {ubicacionesLista.length > 0 && (
+                <div className="md:col-span-4 p-3.5 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="text-xs font-bold text-slate-700 uppercase tracking-wider flex items-center gap-1.5">
+                      <MapPin size={14} className="text-indigo-600" />
+                      <span>Sedes donde estará disponible este producto *</span>
+                    </label>
+                    {puedeVerOtrasUbicaciones && ubicacionesLista.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const todosIds = ubicacionesLista.map((u) => Number(u.id_ubicacion));
+                          const seleccionados = Array.isArray(form.ubicaciones_ids) ? form.ubicaciones_ids.map(Number) : [];
+                          const yaEstanTodos = todosIds.every((id) => seleccionados.includes(id));
+                          setForm((prev) => ({
+                            ...prev,
+                            ubicaciones_ids: yaEstanTodos ? [todosIds[0]] : todosIds
+                          }));
+                        }}
+                        className="text-[11px] font-bold text-indigo-600 hover:underline cursor-pointer"
+                      >
+                        {(form.ubicaciones_ids?.length || 0) === ubicacionesLista.length
+                          ? 'Dejar solo primera sede'
+                          : 'Marcar todas las sedes'}
+                      </button>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {ubicacionesLista.map((ub) => {
+                      const idUb = Number(ub.id_ubicacion);
+                      const activo = Array.isArray(form.ubicaciones_ids) && form.ubicaciones_ids.map(Number).includes(idUb);
+                      return (
+                        <button
+                          key={ub.id_ubicacion}
+                          type="button"
+                          onClick={() => toggleSedeFormulario(idUb)}
+                          className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold transition cursor-pointer ${
+                            activo
+                              ? 'bg-indigo-600 text-white border-indigo-600 shadow-2xs'
+                              : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-100'
+                          }`}
+                        >
+                          {activo && <Check size={13} />}
+                          <span>{ub.nombre}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <p className="text-[11px] text-slate-500">
+                    Solo aparecerá en Inventario, Pedidos y Facturación Manual de las sedes seleccionadas.
+                  </p>
+                </div>
+              )}
+
             </div>
 
             <div className="flex items-center space-x-3 pt-2">
@@ -685,8 +790,11 @@ export default function Productos({ usuario }) {
                 <button
                   type="button"
                   onClick={() => {
+                    const idsDefault = puedeVerOtrasUbicaciones
+                      ? ubicacionesLista.map((u) => Number(u.id_ubicacion))
+                      : (usuario?.id_ubicacion ? [Number(usuario.id_ubicacion)] : []);
                     setEditando(null);
-                    setForm(crearFormProductoInicial(unidades[0]?.id_unidad || ''));
+                    setForm(crearFormProductoInicial(unidades[0]?.id_unidad || '', idsDefault));
                   }}
                   className="px-4 py-2.5 rounded-xl text-sm font-semibold text-slate-600 hover:bg-slate-100 transition-colors cursor-pointer"
                 >
@@ -712,22 +820,63 @@ export default function Productos({ usuario }) {
 
       {/* TABLA DE PRODUCTOS */}
       <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
-        <div className="p-4 bg-slate-50/75 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <h3 className="font-bold text-blue-950 text-sm">Productos Registrados ({productosFiltrados.length})</h3>
-            <span className="text-xs text-slate-500">Todos los precios están en Soles (S/)</span>
+        <div className="p-4 bg-slate-50/75 border-b border-slate-200 flex flex-col gap-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h3 className="font-bold text-blue-950 text-sm">Productos Registrados ({productosFiltrados.length})</h3>
+              <span className="text-xs text-slate-500">Todos los precios están en Soles (S/)</span>
+            </div>
+
+            <div className="relative w-full sm:w-72">
+              <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={busqueda}
+                onChange={(e) => setBusqueda(e.target.value)}
+                placeholder="Buscar producto o código..."
+                className="w-full pl-9 pr-3 py-1.5 bg-white border border-slate-200 rounded-xl text-xs focus:outline-none focus:border-indigo-500"
+              />
+            </div>
           </div>
 
-          <div className="relative w-full sm:w-72">
-            <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-            <input
-              type="text"
-              value={busqueda}
-              onChange={(e) => setBusqueda(e.target.value)}
-              placeholder="Buscar producto o código..."
-              className="w-full pl-9 pr-3 py-1.5 bg-white border border-slate-200 rounded-xl text-xs focus:outline-none focus:border-indigo-500"
-            />
-          </div>
+          {puedeVerOtrasUbicaciones && ubicacionesLista.length > 1 && (
+            <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-200/70">
+              <span className="text-[11px] font-bold text-slate-500 mr-1 inline-flex items-center gap-1">
+                <MapPin size={12} />
+                Filtrar por sede:
+              </span>
+              <button
+                type="button"
+                onClick={() => setFiltroSede('todas')}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                  filtroSede === 'todas'
+                    ? 'bg-indigo-600 text-white border-indigo-600'
+                    : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                Todas las sedes ({productos.length})
+              </button>
+              {ubicacionesLista.map((ub) => {
+                const countUb = productos.filter(
+                  (p) => Array.isArray(p.ubicaciones_ids) && p.ubicaciones_ids.map(Number).includes(Number(ub.id_ubicacion))
+                ).length;
+                return (
+                  <button
+                    key={ub.id_ubicacion}
+                    type="button"
+                    onClick={() => setFiltroSede(String(ub.id_ubicacion))}
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                      String(filtroSede) === String(ub.id_ubicacion)
+                        ? 'bg-indigo-600 text-white border-indigo-600'
+                        : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    {ub.nombre} ({countUb})
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
 
         <div className="overflow-x-auto">
@@ -736,6 +885,7 @@ export default function Productos({ usuario }) {
               <tr className="bg-slate-50/50 text-slate-500 text-xs uppercase tracking-wider border-b border-slate-200">
                 <th className="p-4">Código</th>
                 <th className="p-4">Producto</th>
+                <th className="p-4">Sedes</th>
                 <th className="p-4">Cliente Habitual</th>
                 <th className="p-4 text-center">Unidad de Medida</th>
                 <th className="p-4 text-right">Costo</th>
@@ -749,8 +899,8 @@ export default function Productos({ usuario }) {
             <tbody className="divide-y divide-slate-100 text-sm">
               {productosFiltrados.length === 0 ? (
                 <tr>
-                  <td colSpan={puedeEditar ? 10 : 9} className="p-10 text-center text-slate-500 text-sm">
-                    No se encontraron productos con esa búsqueda.
+                  <td colSpan={puedeEditar ? 11 : 10} className="p-10 text-center text-slate-500 text-sm">
+                    No se encontraron productos con esa búsqueda o sede.
                   </td>
                 </tr>
               ) : (
@@ -760,6 +910,28 @@ export default function Productos({ usuario }) {
                     <td className="p-4">
                       <div className="font-semibold text-slate-800">{p.nombre}</div>
                       {p.descripcion && <div className="text-xs text-slate-400">{p.descripcion}</div>}
+                    </td>
+                    <td className="p-4 text-xs">
+                      {Array.isArray(p.ubicaciones) && p.ubicaciones.length > 0 ? (
+                        ubicacionesLista.length > 1 && p.ubicaciones.length === ubicacionesLista.length ? (
+                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                            Todas ({p.ubicaciones.length})
+                          </span>
+                        ) : (
+                          <div className="flex flex-wrap gap-1 max-w-[180px]">
+                            {p.ubicaciones.map((ub) => (
+                              <span
+                                key={ub.id_ubicacion}
+                                className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-50 text-sky-800 border border-sky-200"
+                              >
+                                {ub.nombre}
+                              </span>
+                            ))}
+                          </div>
+                        )
+                      ) : (
+                        <span className="text-slate-400 italic">Sin sede</span>
+                      )}
                     </td>
                     <td className="p-4 text-xs">
                       {p.cliente_habitual ? (

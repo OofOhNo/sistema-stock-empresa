@@ -5,7 +5,12 @@ const { registrarAuditoria } = require('../utils/auditoria');
 const getAllProductos = async (req, res) => {
     try {
         const incluirInactivos = req.query.todos === 'true';
-        const productos = await ProductoModel.getAll(incluirInactivos);
+        const esAdmin = req.usuario?.nombre_rol === 'Admin Central';
+        const puedeVerOtras = esAdmin || req.usuario?.puede_ver_otras_ubicaciones === true;
+        const idUbicacionFiltro = puedeVerOtras
+            ? (req.query.id_ubicacion || null)
+            : (req.usuario?.id_ubicacion || null);
+        const productos = await ProductoModel.getAll(incluirInactivos, idUbicacionFiltro);
 
         let puedeEditar = false;
         if (req.usuario?.nombre_rol === 'Admin Central') {
@@ -69,7 +74,7 @@ const createProducto = async (req, res) => {
     } catch (error) {
         await client.query('ROLLBACK');
         console.error('Error creating producto:', error);
-        if (error.message?.includes('caducidad')) {
+        if (error.message?.includes('caducidad') || error.message?.includes('sede')) {
             return res.status(400).json({ message: error.message, error: error.message });
         }
         if (error.code === '23505') {
@@ -110,7 +115,7 @@ const updateProducto = async (req, res) => {
     } catch (error) {
         await client.query('ROLLBACK');
         console.error('Error updating producto:', error);
-        if (error.message?.includes('caducidad')) {
+        if (error.message?.includes('caducidad') || error.message?.includes('sede')) {
             return res.status(400).json({ message: error.message, error: error.message });
         }
         if (error.code === '23505') {

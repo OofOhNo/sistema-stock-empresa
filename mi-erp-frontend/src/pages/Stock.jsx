@@ -1082,11 +1082,39 @@ export default function Stock({ usuario }) {
 
       {/* VISTA 4: REGISTRAR ENTRADA O SALIDA */}
       {vista === 'nuevo' && puedeEditarStock && (() => {
-        const productoSelNuevo = inventario.find(p => String(p.id_producto) === String(form.id_producto));
+        const sedeSelNuevo = puedeVerOtrasUbicaciones ? (form.id_ubicacion || usuario?.id_ubicacion) : usuario?.id_ubicacion;
+        const productosDeSedeNuevo = sedeSelNuevo
+          ? inventario.filter((p) => {
+              if (Array.isArray(p.ubicaciones_ids)) {
+                return p.ubicaciones_ids.map(Number).includes(Number(sedeSelNuevo));
+              }
+              return stockPorUbicacion.some(
+                (s) => Number(s.id_producto) === Number(p.id_producto) && Number(s.id_ubicacion) === Number(sedeSelNuevo)
+              );
+            })
+          : inventario;
+        const productoSelNuevo = productosDeSedeNuevo.find(p => String(p.id_producto) === String(form.id_producto)) || productosDeSedeNuevo[0];
         const infoUnidadNuevo = obtenerInfoUnidad(productoSelNuevo);
 
+        const handleCambiarSedeForm = (nuevaSedeId) => {
+          const prodsNuevaSede = inventario.filter((p) => {
+            if (Array.isArray(p.ubicaciones_ids)) {
+              return p.ubicaciones_ids.map(Number).includes(Number(nuevaSedeId));
+            }
+            return stockPorUbicacion.some(
+              (s) => Number(s.id_producto) === Number(p.id_producto) && Number(s.id_ubicacion) === Number(nuevaSedeId)
+            );
+          });
+          const sigueDisponible = prodsNuevaSede.some((p) => String(p.id_producto) === String(form.id_producto));
+          setForm({
+            ...form,
+            id_ubicacion: nuevaSedeId,
+            id_producto: sigueDisponible ? form.id_producto : (prodsNuevaSede[0]?.id_producto ?? '')
+          });
+        };
+
         const handleCambiarProductoForm = (nuevoIdProd) => {
-          const nuevoProd = inventario.find(p => String(p.id_producto) === String(nuevoIdProd));
+          const nuevoProd = productosDeSedeNuevo.find(p => String(p.id_producto) === String(nuevoIdProd));
           let nuevaCantidad = form.cantidad;
           if (esUnidadSoloEnteros(nuevoProd)) {
             const parsed = Number(String(form.cantidad ?? '').replace(',', '.'));
@@ -1108,7 +1136,7 @@ export default function Stock({ usuario }) {
                 </label>
                 <select
                   value={form.id_ubicacion}
-                  onChange={(e) => setForm({ ...form, id_ubicacion: e.target.value })}
+                  onChange={(e) => handleCambiarSedeForm(e.target.value)}
                   required
                   className="w-full p-3 bg-white border border-slate-300 rounded-xl text-sm focus:outline-none focus:border-indigo-500 font-medium"
                 >
@@ -1126,22 +1154,29 @@ export default function Stock({ usuario }) {
             )}
 
             <div>
-              <label className="block text-sm font-semibold text-slate-700 mb-2">Producto *</label>
-              <select
-                value={form.id_producto}
-                onChange={(e) => handleCambiarProductoForm(e.target.value)}
-                className="w-full p-3 bg-white border border-slate-300 rounded-xl text-sm focus:outline-none focus:border-indigo-500"
-              >
-                {inventario.map(p => {
-                  const sedeSel = puedeVerOtrasUbicaciones ? form.id_ubicacion : usuario?.id_ubicacion;
-                  const dispSede = obtenerDisponibleEnSede(p.id_producto, sedeSel);
-                  return (
-                    <option key={p.id_producto} value={p.id_producto}>
-                      {p.nombre_producto || p.nombre} — Disponible en esta sede: {dispSede} {p.simbolo_unidad || 'und'}
-                    </option>
-                  );
-                })}
-              </select>
+              <label className="block text-sm font-semibold text-slate-700 mb-2">
+                Producto ({productosDeSedeNuevo.length} habilitado{productosDeSedeNuevo.length === 1 ? '' : 's'} en esta sede) *
+              </label>
+              {productosDeSedeNuevo.length === 0 ? (
+                <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900">
+                  No hay productos asignados a esta sede todavía. Habilítalos desde el módulo <strong>Productos</strong>.
+                </div>
+              ) : (
+                <select
+                  value={form.id_producto}
+                  onChange={(e) => handleCambiarProductoForm(e.target.value)}
+                  className="w-full p-3 bg-white border border-slate-300 rounded-xl text-sm focus:outline-none focus:border-indigo-500"
+                >
+                  {productosDeSedeNuevo.map(p => {
+                    const dispSede = obtenerDisponibleEnSede(p.id_producto, sedeSelNuevo);
+                    return (
+                      <option key={p.id_producto} value={p.id_producto}>
+                        {p.nombre_producto || p.nombre} — Disponible en esta sede: {dispSede} {p.simbolo_unidad || 'und'}
+                      </option>
+                    );
+                  })}
+                </select>
+              )}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
